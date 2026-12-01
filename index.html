@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Character Reference Studio — Wireframe</title>
+  <meta name="description" content="Clickable UI prototype for the early Character Reference Studio pipeline: upload, analysis, and a five-image normalization goal. No training. No API calls.">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#1f3a34">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f3a34'/%3E%3Crect x='7' y='8' width='18' height='16' rx='2' fill='none' stroke='%23e8d7b0' stroke-width='2'/%3E%3Ccircle cx='13' cy='14' r='2' fill='%23e8d7b0'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="top">
+    <div class="brand">
+      <span class="mark" aria-hidden="true"></span>
+      <div>
+        <p class="kicker">Private prototype</p>
+        <h1>Character Reference Studio</h1>
+      </div>
+    </div>
+    <p class="badge">Wireframe · early pipeline only · not wired to any model</p>
+  </header>
+
+  <nav class="stages" aria-label="Pipeline stages">
+    <ol>
+      <li><button type="button" class="stage-btn is-active" data-goto="1" id="nav-1"><span class="num">1</span> Upload</button></li>
+      <li><button type="button" class="stage-btn" data-goto="2" id="nav-2" disabled><span class="num">2</span> Analyze</button></li>
+      <li><button type="button" class="stage-btn" data-goto="3" id="nav-3" disabled><span class="num">3</span> Normalize</button></li>
+    </ol>
+    <p class="stages-note">Stops before LoRA training.</p>
+  </nav>
+
+  <main id="main">
+    <p id="toast" class="toast" role="status" aria-live="polite" hidden></p>
+
+    <section id="stage-1" class="panel" data-stage="1">
+      <header class="panel-head">
+        <h2>Upload reference photos</h2>
+        <p>Photos stay in this browser tab. Nothing is uploaded to a server.</p>
+      </header>
+
+      <aside class="consent" aria-labelledby="consent-title">
+        <h3 id="consent-title">Consent for real people</h3>
+        <p>Use only photos you have the right to use. If a photo shows a real person, you need that person’s consent. This prototype is for personal test builds, not a public upload service.</p>
+        <label class="check">
+          <input type="checkbox" id="consent">
+          <span>I have the right to use these photos, and I have consent for any real person shown.</span>
+        </label>
+      </aside>
+
+      <div class="drop" id="drop">
+        <input type="file" id="file-input" accept="image/*" multiple hidden>
+        <p class="drop-title">Add reference photos</p>
+        <p class="drop-help">Drop images here or choose files. JPEG, PNG, or WebP. Kept locally only.</p>
+        <button type="button" class="btn btn-primary" id="pick-btn">Choose files</button>
+      </div>
+
+      <div class="toolbar">
+        <p id="photo-count" class="muted">No photos yet.</p>
+        <button type="button" class="btn btn-ghost" id="clear-photos" hidden>Remove all</button>
+      </div>
+      <ul id="photo-grid" class="photo-grid" aria-label="Uploaded references"></ul>
+
+      <footer class="panel-foot">
+        <button type="button" class="btn btn-primary" id="to-analyze" disabled>Continue to analysis</button>
+        <p id="stage1-hint" class="hint">Check consent and add at least one photo to continue.</p>
+      </footer>
+    </section>
+
+    <section id="stage-2" class="panel" data-stage="2" hidden>
+      <header class="panel-head">
+        <h2>Image analysis</h2>
+        <p>Tag each photo’s angle by hand, or run a placeholder Analyze pass. Coverage of the seed shot list decides the next needed shot.</p>
+      </header>
+
+      <div class="split">
+        <div>
+          <div class="toolbar">
+            <h3 class="subhead">Reference tags</h3>
+            <button type="button" class="btn btn-secondary" id="analyze-btn">Analyze</button>
+          </div>
+          <p id="analyze-note" class="banner" hidden>Placeholder analysis only — no model ran. Review the tags and correct anything that’s off.</p>
+          <ul id="tag-list" class="tag-list" aria-label="Tag each photo"></ul>
+        </div>
+        <aside class="coverage" aria-labelledby="coverage-title">
+          <h3 id="coverage-title" class="subhead">Seed shot checklist</h3>
+          <p class="muted small">Starting set from the research notes. Aim is to cover every angle and distance, then expand later.</p>
+          <p id="next-shot" class="next-shot" role="status"></p>
+          <ul id="shot-list" class="shot-list"></ul>
+          <p class="note">Face-lock reminder: later generations should always use these original references, never a previous generated output.</p>
+        </aside>
+      </div>
+
+      <footer class="panel-foot">
+        <button type="button" class="btn btn-ghost" data-goto="1">Back to upload</button>
+        <button type="button" class="btn btn-primary" id="to-normalize">Continue to normalization</button>
+      </footer>
+    </section>
+
+    <section id="stage-3" class="panel" data-stage="3" hidden>
+      <header class="panel-head">
+        <h2>Normalization goal</h2>
+        <p>Collect five accepted views for the prep set. Provider buttons only highlight a choice — they do not call an API. Training is out of scope.</p>
+      </header>
+
+      <div class="goal" aria-labelledby="goal-title">
+        <div class="goal-meter" aria-hidden="true">
+          <div id="goal-fill" class="goal-fill"></div>
+        </div>
+        <div>
+          <h3 id="goal-title" class="subhead">Five-image goal</h3>
+          <p id="goal-count" class="goal-count">0 of 5 accepted</p>
+          <p class="muted small">Only accepted results count. Rejected or flagged items stay in the log and do not fill a slot. Originals are kept separately.</p>
+        </div>
+        <ol id="goal-slots" class="goal-slots" aria-label="Accepted slots"></ol>
+      </div>
+
+      <div class="generate-card" aria-labelledby="gen-title">
+        <h3 id="gen-title" class="subhead">Generate a missing view</h3>
+        <label class="field">
+          <span>Target shot</span>
+          <select id="gen-shot"></select>
+        </label>
+        <p id="gen-next-hint" class="hint"></p>
+        <fieldset class="providers">
+          <legend>Provider</legend>
+          <p class="muted small">Selectable only. No network request is made.</p>
+          <div id="provider-row" class="provider-row" role="radiogroup" aria-label="Image provider"></div>
+        </fieldset>
+        <div class="gen-actions">
+          <button type="button" class="btn btn-primary" id="generate-btn">Generate</button>
+          <p id="gen-notice" class="banner warn" hidden></p>
+        </div>
+        <p class="note">Manual consumer-app mode (paste a prompt into Grok, Gemini, or similar, then upload the result) is planned for a later build and is not in this wireframe.</p>
+      </div>
+
+      <h3 class="subhead">Results</h3>
+      <p id="results-empty" class="muted">No results yet. Choose a provider and press Generate to add a placeholder you can rate and accept or reject.</p>
+      <ul id="results" class="results" aria-label="Generated results"></ul>
+
+      <section class="log" aria-labelledby="log-title">
+        <h3 id="log-title" class="subhead">Accept / reject log</h3>
+        <ol id="log-list" class="log-list">
+          <li class="muted">No decisions yet.</li>
+        </ol>
+      </section>
+
+      <div id="done-banner" class="done" hidden>
+        <h3>Normalization goal reached</h3>
+        <p>Five accepted views are staged. In the real app, a human review would promote them to approved, then LoRA training would start in a later stage. That work is not part of this wireframe.</p>
+      </div>
+
+      <footer class="panel-foot">
+        <button type="button" class="btn btn-ghost" data-goto="2">Back to analysis</button>
+        <button type="button" class="btn btn-ghost" id="reset-btn">Reset prototype</button>
+      </footer>
+    </section>
+  </main>
+
+  <footer class="site-foot">
+    <p>Character Reference Studio wireframe. Browser-only prototype. Not deployed. No GitHub Pages. No LoRA training.</p>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
