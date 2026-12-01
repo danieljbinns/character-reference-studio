@@ -565,7 +565,7 @@
                 fileMap["orig:" + photo.id] = file;
                 fileMap["thumb:" + photo.id] = thumb.blob;
                 rememberUrl("thumb:" + photo.id, thumb.blob);
-                lg("info", "intake", photo.origName + " cloned (" + photo.typeLabel + ", " + dims.width + "x" + dims.height + ", " + CRSUtil.formatMb(file.size) + " MB). Original bytes kept; thumbnail is UI preview only.");
+                lg("info", "intake", photo.origName + " cloned (" + photo.typeLabel + ", " + dims.width + "x" + dims.height + ", " + CRSUtil.formatMb(file.size) + "). Original bytes kept; thumbnail is UI preview only.");
                 return photo;
               });
             }).catch(function (err) {
@@ -694,7 +694,7 @@
     els.sizeFrame.className = "size-frame is-" + frame.tone;
     els.sizeFrameType.textContent = "Type: " + (photo.typeLabel || photo.origType || "—") + (exact ? " (original file will be sent)" : " (full-quality export in the same format)");
     els.sizeFrameDims.textContent = "Crop: " + px.width + " × " + px.height + " px (" + (px.pixels / 1e6).toFixed(2) + " MP)";
-    els.sizeFrameBytes.textContent = "File: " + (exact ? CRSUtil.formatMb(photo.origSize) + " MB (original)" : "~" + CRSUtil.formatMb(bytes) + " MB estimated; exact size is measured on Save");
+    els.sizeFrameBytes.textContent = "File: " + (exact ? CRSUtil.formatMb(photo.origSize) + " (original)" : "~" + CRSUtil.formatMb(bytes) + " estimated; exact size is measured on Save");
     els.sizeFrameStatus.textContent = frame.reasons.join(" ");
     var over = bytes > CRSUtil.MAX_UPLOAD_BYTES;
     if (els.overlimitBox) {
@@ -992,7 +992,7 @@
     if (els.analyzeFileMeta) {
       els.analyzeFileMeta.textContent = (photo.name || photo.origName) + " · " + (photo.sendType || photo.origType) + " · " +
         (photo.sendWidth || photo.width) + "×" + (photo.sendHeight || photo.height) + " · " +
-        CRSUtil.formatMb(photo.sendSize || photo.origSize) + " MB (full-quality send file)";
+        CRSUtil.formatMb(photo.sendSize || photo.origSize) + " (full-quality send file)";
     }
     if (els.analyzeShot) {
       els.analyzeShot.innerHTML = SHOTS.map(function (s) {
@@ -1189,7 +1189,7 @@
         "<img src=\"" + escapeHtml(thumbUrl(p)) + "\" alt=\"\">" +
         "<label><input type=\"checkbox\" data-select-id=\"" + escapeHtml(p.id) + "\"" + (picked ? " checked" : "") + ">" +
         "<span><strong>" + escapeHtml(p.name || p.origName) + "</strong><br>" + escapeHtml(label) +
-        (suggested ? " · suggested" : "") + "<br>" + escapeHtml((p.sendType || p.origType) + " · " + CRSUtil.formatMb(p.sendSize || p.origSize) + " MB") +
+        (suggested ? " · suggested" : "") + "<br>" + escapeHtml((p.sendType || p.origType) + " · " + CRSUtil.formatMb(p.sendSize || p.origSize)) +
         "</span></label></li>";
     }).join("");
     if (els.confirmSelect) els.confirmSelect.disabled = state.selectedIds.length !== MAX_REFS;
@@ -1473,7 +1473,7 @@
       return "<li class=\"photo-card" + (p.excluded ? " is-excluded" : "") + "\">" +
         "<div class=\"thumb\">" + (thumbUrl(p) ? "<img src=\"" + escapeHtml(thumbUrl(p)) + "\" alt=\"\">" : "<span class=\"muted\">No preview</span>") + "</div>" +
         "<p><strong>" + escapeHtml(p.name || p.origName) + "</strong></p>" +
-        "<p class=\"muted small\">" + escapeHtml((p.typeLabel || p.origType) + " · " + (p.width || "?") + "×" + (p.height || "?") + " · " + (window.CRSUtil ? CRSUtil.formatMb(p.origSize) : "?") + " MB") + "</p>" +
+        "<p class=\"muted small\">" + escapeHtml((p.typeLabel || p.origType) + " · " + (p.width || "?") + "×" + (p.height || "?") + " · " + (window.CRSUtil ? CRSUtil.formatMb(p.origSize) : "?")) + "</p>" +
         "<p class=\"muted small\">" + escapeHtml(status) + (p.decodeError ? " · decode issue" : "") + "</p>" +
         "<button type=\"button\" class=\"btn btn-ghost btn-sm\" data-remove=\"" + escapeHtml(p.id) + "\">Remove</button>" +
         "</li>";
@@ -1514,7 +1514,7 @@
     if (els.costEstimate) {
       var refs = selectedRefPhotos();
       var bytes = refs.reduce(function (n, p) { return n + (sendFile(p) && sendFile(p).size || p.sendSize || 0); }, 0);
-      els.costEstimate.textContent = "Pollinations Klein: about " + KLEIN_COST + " pollen per image. " + refs.length + " full-quality ref(s), " + (window.CRSUtil ? CRSUtil.formatMb(bytes) : bytes) + " MB total. Run all remaining stops once five are accepted.";
+      els.costEstimate.textContent = "Pollinations Klein: about " + KLEIN_COST + " pollen per image. " + refs.length + " full-quality ref(s), " + (window.CRSUtil ? CRSUtil.formatMb(bytes) : (bytes + " B")) + " total. Run all remaining stops once five are accepted.";
     }
     if (els.generateBtn) els.generateBtn.disabled = acceptedResults().length >= GOAL;
     if (els.runAllBtn) els.runAllBtn.disabled = remainingShotsToRun().length === 0;
