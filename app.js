@@ -1,10 +1,10 @@
-/* Character Reference Studio v2.0.0
+/* Character Reference Studio v2.1.0
    Browser-only except calls to gen.pollinations.ai / enter.pollinations.ai.
    Never logs or embeds a secret key. */
 (function () {
   "use strict";
 
-  var VERSION = "2.0.0";
+  var VERSION = "2.1.0";
   var GEN_URL = "https://gen.pollinations.ai";
   var ENTER_URL = "https://enter.pollinations.ai";
   var CHAT_PATH = "/v1/chat/completions";
@@ -126,8 +126,97 @@
     keyForm: document.getElementById("key-form"),
     keyInput: document.getElementById("key-input"),
     keyCancel: document.getElementById("key-cancel"),
-    keyErr: document.getElementById("key-err")
+    keyErr: document.getElementById("key-err"),
+    liveLog: document.getElementById("live-log"),
+    copyLogBtn: document.getElementById("copy-log-btn"),
+    downloadLogBtn: document.getElementById("download-log-btn"),
+    saveStatus: document.getElementById("save-status")
   };
+  var persistTimer = null;
+  var restoring = false;
+
+  function lg(level, event, detail, extra) {
+    if (window.CRSUtil) CRSUtil.log(level, event, detail, extra);
+    renderLiveLog();
+  }
+
+  function renderLiveLog() {
+    if (!els.liveLog || !window.CRSUtil) return;
+    var items = CRSUtil.getLog();
+    els.liveLog.innerHTML = items.map(function (e) {
+      var cls = e.level === "error" ? "error" : (e.level === "warn" ? "warn" : "");
+      var extra = e.extra ? " " + CRSUtil.redact(JSON.stringify(e.extra)) : "";
+      return "<li class=\"" + cls + "\"><span class=\"ts\">" + escapeHtml(e.t.replace("T", " ").replace("Z", " UTC")) +
+        "</span><strong>" + escapeHtml(e.event) + "</strong> " + escapeHtml(e.detail + extra) + "</li>";
+    }).join("") || '<li class="muted">No log entries yet.</li>';
+    els.liveLog.scrollTop = els.liveLog.scrollHeight;
+  }
+
+  function setSaveStatus(text) {
+    if (els.saveStatus) els.saveStatus.textContent = text || "";
+  }
+
+  function persistState() {
+    if (restoring || !window.CRSUtil) return;
+    clearTimeout(persistTimer);
+    persistTimer = setTimeout(runPersist, 400);
+  }
+
+  function metaForSave() {
+    return {
+      version: VERSION,
+      stage: state.stage,
+      consent: state.consent,
+      analyzed: state.analyzed,
+      analyzeError: state.analyzeError,
+      identity: state.identity,
+      trigger: state.trigger,
+      classWord: state.classWord,
+      providerId: state.providerId,
+      genShotId: state.genShotId,
+      photos: state.photos.map(function (p) {
+        return {
+          id: p.id, name: p.name, shotId: p.shotId, caption: p.caption,
+          size: p.size, workSize: p.workSize, width: p.width, height: p.height
+        };
+      }),
+      results: state.results.map(function (r) {
+        var copy = {};
+        Object.keys(r).forEach(function (k) {
+          if (k !== "dataUrl" && k !== "imageUrl") copy[k] = r[k] instanceof Date ? r[k].toISOString() : r[k];
+        });
+        return copy;
+      }),
+      appLog: state.log.map(function (e) {
+        return { id: e.id, at: e.at instanceof Date ? e.at.toISOString() : e.at, action: e.action, detail: e.detail };
+      }),
+      utilLog: CRSUtil.getLog()
+    };
+  }
+
+  function filesForSave() {
+    var files = {};
+    state.photos.forEach(function (p) {
+      if (p.file) files["photo-" + p.id] = p.file;
+      if (p.originalFile) files["orig-" + p.id] = p.originalFile;
+    });
+    state.results.forEach(function (r) {
+      if (r.dataUrl && r.dataUrl.indexOf("data:") === 0) {
+        try { files["result-" + r.id] = dataUrlToBlob(r.dataUrl); } catch (e) { /* skip */ }
+      }
+    });
+    return files;
+  }
+
+  function runPersist() {
+    if (!window.CRSUtil) return;
+    var files = filesForSave();
+    CRSUtil.saveBundle(metaForSave(), files).then(function (res) {
+      if (res && res.ok) setSaveStatus("Saved in this browser");
+      else setSaveStatus("Save failed — work is only in this tab");
+    });
+  }
+
 
   function shotById(id) {
     for (var i = 0; i < SHOTS.length; i++) if (SHOTS[i].id === id) return SHOTS[i];
@@ -245,6 +334,7 @@
   function startFragmentConnect() {
     var st = randomToken();
     sessionStorage.setItem(STATE_STORE, st);
+    lg("info", "auth", "Redirecting to enter.pollinations.ai to connect Pollen. Saving work first.");
     var p = new URLSearchParams({
       redirect_uri: redirectUri(),
       state: st,
@@ -252,28 +342,45 @@
       budget: String(CONNECT_BUDGET),
       expiry: String(CONNECT_EXPIRY_DAYS)
     });
-    var key = appKey();
-    if (key) p.set("client_id", key);
-    location.href = ENTER_URL + "/authorize?" + p.toString();
+    var client = appKey();
+    if (client) p.set("client_id", client);
+    var target = ENTER_URL + "/authorize?" + p.toString();
+    var went = false;
+    function go() { if (went) return; went = true; location.href = target; }
+    var saveP = (window.CRSUtil ? CRSUtil.saveBundle(metaForSave(), filesForSave()) : Promise.resolve());
+    saveP.then(go, go);
+    setTimeout(go, 2000);
   }
 
   function handleFragmentReturn() {
-    if (!location.hash || location.hash.length < 2) return;
-    var h = new URLSearchParams(location.hash.slice(1));
-    if (!h.has("api_key") && !h.has("error")) return;
-    var expected = sessionStorage.getItem(STATE_STORE);
-    sessionStorage.removeItem(STATE_STORE);
-    history.replaceState(null, "", location.pathname + location.search);
-    if (h.get("error")) {
-      showToast("Connection was cancelled (" + h.get("error") + ").");
+    var rawHash = location.hash || "";
+    var search = location.search || "";
+    var h = new URLSearchParams(rawHash.charAt(0) === "#" ? rawHash.slice(1) : rawHash);
+    var q = new URLSearchParams(search.charAt(0) === "?" ? search.slice(1) : search);
+    if (!h.has("api_key") && !h.has("error") && !q.has("api_key") && !q.has("error")) {
+      if (rawHash.length > 1) lg("info", "auth", "Returned with a URL fragment, but it did not contain an API key.");
       return;
     }
-    if (expected && h.get("state") !== expected) {
+    var expected = sessionStorage.getItem(STATE_STORE);
+    sessionStorage.removeItem(STATE_STORE);
+    history.replaceState(null, "", location.pathname);
+    var err = h.get("error") || q.get("error");
+    if (err) {
+      lg("error", "auth", "Connection was cancelled (" + err + ").");
+      showToast("Connection was cancelled (" + err + ").");
+      return;
+    }
+    var st = h.get("state") || q.get("state");
+    if (expected && st && st !== expected) {
+      lg("error", "auth", "Connection failed a security check (state mismatch).");
       showToast("Connection failed a security check. Try again.");
       return;
     }
-    var k = h.get("api_key");
-    if (k && /^sk_/.test(k)) setFallbackKey(k);
+    var k = h.get("api_key") || q.get("api_key");
+    if (k && /^sk_/.test(k)) {
+      setFallbackKey(k);
+      lg("info", "auth", "Pollen key received from the redirect and stored in this tab only.");
+    }
   }
 
   function initAuth() {
@@ -330,27 +437,58 @@
       btn.disabled = goto !== 1 && !canEnterAnalyze();
     });
     render();
+    persistState();
   }
 
   function addFiles(fileList) {
-    if (!fileList || !fileList.length) return;
-    var added = 0;
+    if (!fileList || !fileList.length) return Promise.resolve();
+    var added = [];
     Array.prototype.forEach.call(fileList, function (file) {
       if (!file.type || file.type.indexOf("image/") !== 0) return;
       var url = URL.createObjectURL(file);
-      state.photos.push({
+      var photo = {
         id: nextId("photo"),
         name: file.name || "photo.png",
         url: url,
         file: file,
+        originalFile: file,
         shotId: "",
         caption: "",
-        size: file.size
-      });
-      added += 1;
+        size: file.size,
+        workSize: file.size
+      };
+      state.photos.push(photo);
+      added.push(photo);
     });
-    if (!added) showToast("Those files were not recognized as images.");
+    if (!added.length) {
+      showToast("Those files were not recognized as images.");
+      return Promise.resolve();
+    }
     render();
+    var dim = (window.CRSUtil && CRSUtil.MAX_DIM) || 1024;
+    var quality = (window.CRSUtil && CRSUtil.JPEG_QUALITY) || 0.85;
+    return Promise.all(added.map(function (photo) {
+      var before = photo.file && photo.file.size || 0;
+      lg("info", "upload", photo.name + " received, " + before + " bytes. Downscaling to " + dim + "px JPEG " + quality + "…");
+      if (!window.CRSUtil || !CRSUtil.downscale) return Promise.resolve();
+      return CRSUtil.downscale(photo.file, { maxDim: dim, quality: quality }).then(function (out) {
+        var base = photo.name.replace(/\.[^.]+$/, "") + ".jpg";
+        var work = new File([out.blob], base, { type: "image/jpeg" });
+        photo.originalFile = photo.file;
+        photo.file = work;
+        photo.workSize = out.afterBytes;
+        photo.width = out.width;
+        photo.height = out.height;
+        if (photo.url) URL.revokeObjectURL(photo.url);
+        photo.url = URL.createObjectURL(work);
+        lg("info", "upload", photo.name + " " + out.beforeBytes + " bytes → " + out.afterBytes + " bytes (" + out.width + "×" + out.height + ", " + out.ms + " ms, " + out.from + ")");
+      }).catch(function (err) {
+        lg("error", "upload", "Downscale failed for " + photo.name + "; keeping the original in memory. " + (err && err.message || err));
+      });
+    })).then(function () {
+      render();
+      persistState();
+    });
   }
 
   function removePhoto(id) {
@@ -363,6 +501,7 @@
     });
     if (state.photos.length === 0) state.analyzed = false;
     render();
+    persistState();
     if (state.photos.length === 0 && state.stage > 1) setStage(1);
   }
 
@@ -575,15 +714,31 @@
       showToast("The photos could not be read. Try uploading them again.");
       return;
     }
+    var t0 = Date.now();
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, 90000);
+    lg("info", "analyze", "Starting analysis with " + ANALYZE_MODEL + " on " + state.photos.length + " photo(s).");
     Promise.all(state.photos.map(function (p) { return fileToDataUrl(p.file || p.blob, 1024); }))
       .then(function (urls) {
-        return postJson(CHAT_PATH, buildAnalyzeBody(urls), key);
+        var body = buildAnalyzeBody(urls);
+        var bytes = 0;
+        try { bytes = JSON.stringify(body).length; } catch (e) { bytes = 0; }
+        lg("info", "analyze", "Request ready for " + ANALYZE_MODEL + ", body " + bytes + " bytes (downscaled data URLs).", { model: ANALYZE_MODEL, bytes: bytes, photos: urls.length });
+        return postJson(CHAT_PATH, body, key, ctrl.signal).then(function (res) {
+          res._bytes = bytes;
+          res._ms = Date.now() - t0;
+          return res;
+        });
       })
       .then(function (res) {
         var content = res.json && res.json.choices && res.json.choices[0] && res.json.choices[0].message
           ? res.json.choices[0].message.content
           : (res.json && res.json.content) || res.text;
         if (typeof content !== "string" && content) content = JSON.stringify(content);
+        var excerpt = (typeof content === "string" ? content : (res.text || "")).slice(0, 400);
+        lg(res.ok ? "info" : "error", "analyze",
+          "HTTP " + res.status + " in " + (res._ms || (Date.now() - t0)) + " ms, body " + (res._bytes || 0) + " bytes. Excerpt: " + excerpt,
+          { status: res.status, ms: res._ms, bytes: res._bytes });
         if (!res.ok) throw new Error(parseApiError(res.status, res.text, res.json));
         var parsed = parseModelJson(content);
         if (!parsed) {
@@ -592,6 +747,7 @@
           els.analyzeNote.className = "banner warn";
           els.analyzeNote.textContent = state.analyzeError;
           addLog("Analyze warning", "Bad JSON from " + ANALYZE_MODEL + ". Manual tags still work.");
+          lg("warn", "analyze", "Parse failed. Raw excerpt: " + excerpt);
           showToast("Analyze returned unreadable JSON. Please tag the photos yourself.");
           return;
         }
@@ -601,23 +757,27 @@
         els.analyzeNote.className = "banner";
         els.analyzeNote.textContent = "Analysis from " + ANALYZE_MODEL + ". Review the tags and correct anything that’s off.";
         addLog("Analyzed", "Tagged " + state.photos.length + " photo(s) with " + ANALYZE_MODEL + ".");
+        lg("info", "analyze", "Parsed OK. Identity: " + (state.identity || "(none)") + ". Next: " + ((nextNeededShot() || {}).label || "none"));
         var next = nextNeededShot();
         if (next) state.genShotId = next.id;
         showToast("Analysis complete. Check the tags, then continue to normalization.");
       })
       .catch(function (err) {
-        var msg = err && err.name === "AbortError" ? "Analyze was cancelled." : (err && err.message) || "Analyze failed.";
+        var msg = err && err.name === "AbortError" ? "Analyze timed out or was cancelled." : (err && err.message) || "Analyze failed.";
         state.analyzeError = msg;
         els.analyzeNote.hidden = false;
         els.analyzeNote.className = "banner warn";
         els.analyzeNote.textContent = msg;
+        lg("error", "analyze", msg + " after " + (Date.now() - t0) + " ms");
         showToast(msg);
       })
       .then(function () {
+        clearTimeout(timer);
         state.busy = false;
         els.analyzeBtn.disabled = false;
         els.analyzeBtn.classList.remove("spin");
         render();
+        persistState();
       });
   }
 
@@ -719,12 +879,16 @@
     form.append("size", "768x1024");
     form.append("seed", String(seed));
     form.append("response_format", "b64_json");
+    var refBytes = 0;
     files.slice(0, MAX_REFS).forEach(function (file, i) {
-      form.append("image", file, file.name || ("ref-" + (i + 1) + ".png"));
+      form.append("image", file, file.name || ("ref-" + (i + 1) + ".jpg"));
+      refBytes += file.size || 0;
     });
+    lg("info", "generate", "Starting " + shot.label + " with " + GENERATE_MODEL + ", " + Math.min(files.length, MAX_REFS) + " ref(s), " + refBytes + " bytes. Estimated cost " + KLEIN_COST + " pollen.");
 
     var ctrl = new AbortController();
     var timer = setTimeout(function () { ctrl.abort(); }, 180000);
+    var t0 = Date.now();
     return fetch(GEN_URL + EDIT_PATH, {
       method: "POST",
       headers: { Authorization: "Bearer " + currentKey() },
@@ -734,6 +898,11 @@
       return res.text().then(function (text) {
         var json = null;
         try { json = JSON.parse(text); } catch (e) { json = null; }
+        var ms = Date.now() - t0;
+        var excerpt = (text || "").slice(0, 180);
+        lg(res.ok ? "info" : "error", "generate",
+          shot.label + " HTTP " + res.status + " in " + ms + " ms, est. " + KLEIN_COST + " pollen. " + (res.ok ? "Image received." : "Excerpt: " + excerpt),
+          { status: res.status, ms: ms, cost: KLEIN_COST, seed: seed });
         if (!res.ok) throw new Error(parseApiError(res.status, text, json));
         var img = extractImageFromEdit(json, text);
         if (!img) throw new Error("The model returned no image.");
@@ -749,12 +918,14 @@
       result.busy = false;
       result.error = (err && err.name === "AbortError") ? "Timed out." : ((err && err.message) || "Generation failed.");
       addLog("Generate failed", shot.label + " — " + result.error);
+      lg("error", "generate", shot.label + " failed after " + (Date.now() - t0) + " ms: " + result.error);
       setNotice(result.error, true);
       showToast(result.error);
       return result;
     }).then(function (r) {
       clearTimeout(timer);
       render();
+      persistState();
       return r;
     });
   }
@@ -882,6 +1053,7 @@
     var next = nextNeededShot();
     if (next) state.genShotId = next.id;
     render();
+    persistState();
   }
 
   function addLog(action, detail) {
@@ -1087,8 +1259,14 @@
     });
     state = blankState();
     setNotice("");
+    if (window.CRSUtil) {
+      CRSUtil.setLog([]);
+      CRSUtil.clearBundle();
+    }
+    setSaveStatus("");
     setStage(1);
     showToast("Prototype reset. Photos were cleared from this tab. Your Pollen connection was kept.");
+    lg("info", "save", "Prototype reset; IndexedDB cleared. The Pollen key was kept in this tab.");
   }
 
   function captionFor(photoOrResult, shot, isOriginal) {
@@ -1220,6 +1398,7 @@
   if (els.consent) els.consent.addEventListener("change", function () {
     state.consent = els.consent.checked;
     render();
+    persistState();
   });
   if (els.triggerWord) els.triggerWord.addEventListener("input", function () { state.trigger = els.triggerWord.value.trim() || "crswxyz"; });
   if (els.classWord) els.classWord.addEventListener("input", function () { state.classWord = els.classWord.value.trim() || "person"; });
@@ -1381,11 +1560,90 @@
     addTestPhoto: function (dataUrl, name) {
       return fetch(dataUrl).then(function (r) { return r.blob(); }).then(function (blob) {
         var file = new File([blob], name || "test.png", { type: blob.type || "image/png" });
-        addFiles([file]);
+        return addFiles([file]);
       });
     }
   };
 
+  function restoreFromIdb() {
+    if (!window.CRSUtil) return Promise.resolve();
+    restoring = true;
+    return CRSUtil.loadBundle().then(function (bundle) {
+      var meta = bundle && bundle.meta;
+      var files = (bundle && bundle.files) || {};
+      if (!meta) { restoring = false; return; }
+      state.consent = !!meta.consent;
+      state.analyzed = !!meta.analyzed;
+      state.analyzeError = meta.analyzeError || "";
+      state.identity = meta.identity || "";
+      state.trigger = meta.trigger || state.trigger;
+      state.classWord = meta.classWord || state.classWord;
+      state.providerId = meta.providerId || state.providerId;
+      state.genShotId = meta.genShotId || state.genShotId;
+      if (Array.isArray(meta.utilLog) && window.CRSUtil) CRSUtil.setLog(meta.utilLog);
+      if (Array.isArray(meta.appLog)) {
+        state.log = meta.appLog.map(function (e) {
+          return { id: e.id || nextId("log"), at: e.at ? new Date(e.at) : new Date(), action: e.action, detail: e.detail };
+        });
+      }
+      (meta.photos || []).forEach(function (rec) {
+        var work = files["photo-" + rec.id];
+        var orig = files["orig-" + rec.id];
+        var blob = work || orig;
+        if (!blob) return;
+        var file = blob instanceof File ? blob : new File([blob], rec.name || "photo.jpg", { type: blob.type || "image/jpeg" });
+        state.photos.push({
+          id: rec.id,
+          name: rec.name || file.name,
+          url: URL.createObjectURL(file),
+          file: file,
+          originalFile: orig ? (orig instanceof File ? orig : new File([orig], rec.name || "original.jpg", { type: orig.type || "image/jpeg" })) : file,
+          shotId: rec.shotId || "",
+          caption: rec.caption || "",
+          size: rec.size || file.size,
+          workSize: rec.workSize || file.size,
+          width: rec.width,
+          height: rec.height
+        });
+      });
+      (meta.results || []).forEach(function (rec) {
+        var blob = files["result-" + rec.id];
+        var dataUrl = rec.dataUrl || "";
+        var imageUrl = rec.imageUrl || "";
+        if (blob) imageUrl = URL.createObjectURL(blob);
+        rec.createdAt = rec.createdAt ? new Date(rec.createdAt) : new Date();
+        rec.dataUrl = dataUrl;
+        rec.imageUrl = imageUrl;
+        rec.busy = false;
+        state.results.push(rec);
+      });
+      var stage = meta.stage || 1;
+      restoring = false;
+      lg("info", "save", "Restored " + state.photos.length + " photo(s) and " + state.results.length + " result(s) from IndexedDB.");
+      setStage(stage);
+      setSaveStatus("Restored from this browser");
+    }).catch(function (err) {
+      restoring = false;
+      lg("error", "save", "Restore failed: " + (err && err.message || err));
+    });
+  }
+
+  if (els.copyLogBtn) els.copyLogBtn.addEventListener("click", function () {
+    var text = window.CRSUtil ? CRSUtil.logText() : "";
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { showToast("Log copied."); }).catch(function () { showToast("Could not copy the log."); });
+    } else showToast("Copy is not available in this browser.");
+  });
+  if (els.downloadLogBtn) els.downloadLogBtn.addEventListener("click", function () {
+    var text = window.CRSUtil ? CRSUtil.logText() : "";
+    downloadBlob(new Blob([text], { type: "text/plain" }), "crs-log.txt");
+  });
+  if (window.CRSUtil) CRSUtil.onLog(function () { renderLiveLog(); });
+
   initAuth();
-  setStage(1);
+  restoreFromIdb().then(function () {
+    if (!state.photos.length) setStage(1);
+    renderLiveLog();
+    lg("info", "boot", "Character Reference Studio " + VERSION + " ready.");
+  });
 })();
