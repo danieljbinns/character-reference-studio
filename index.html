@@ -4,17 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Character Reference Studio</title>
-  <meta name="description" content="Upload reference photos, analyze missing angles, and collect five normalized views. Browser-only except Pollinations API calls.">
+  <meta name="description" content="Upload reference photos, review them one by one, analyze each, select five, and collect five normalized views. Browser-only except Pollinations API calls.">
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#1f3a34">
-  <meta name="crs-version" content="2.2.0">
+  <meta name="crs-version" content="3.0.0">
   <meta name="pollinations-app-key" content="">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f3a34'/%3E%3Crect x='7' y='8' width='18' height='16' rx='2' fill='none' stroke='%23e8d7b0' stroke-width='2'/%3E%3Ccircle cx='13' cy='14' r='2' fill='%23e8d7b0'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://gen.pollinations.ai" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=2.2.0">
+  <link rel="stylesheet" href="styles.css?v=3.0.0">
   <script defer src="https://cdn.jsdelivr.net/npm/@pollinations/ui@0.1.0-alpha.20/dist/connect.js"></script>
-  <script defer src="store.js?v=2.2.0"></script>
-  <script defer src="app.js?v=2.2.0"></script>
+  <script defer src="store.js?v=3.0.0"></script>
+  <script defer src="app.js?v=3.0.0"></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -35,7 +35,7 @@
         <span id="auth-status" class="auth-status" hidden></span>
         <button type="button" id="fallback-disconnect" class="btn btn-ghost btn-sm" hidden>Disconnect</button>
       </div>
-      <p class="badge">v2.2.0 · noindex · stops before LoRA training</p>
+      <p class="badge">v3.0.0 · noindex · stops before LoRA training</p>
     </div>
   </header>
 
@@ -52,11 +52,13 @@
 
   <nav class="stages" aria-label="Pipeline stages">
     <ol>
-      <li><button type="button" class="stage-btn is-active" data-goto="1" id="nav-1"><span class="num">1</span> Prep images</button></li>
-      <li><button type="button" class="stage-btn" data-goto="2" id="nav-2" disabled><span class="num">2</span> Analyze</button></li>
-      <li><button type="button" class="stage-btn" data-goto="3" id="nav-3" disabled><span class="num">3</span> Normalize</button></li>
+      <li><button type="button" class="stage-btn is-active" data-goto="1" id="nav-1"><span class="num">1</span> Upload</button></li>
+      <li><button type="button" class="stage-btn" data-goto="2" id="nav-2" disabled><span class="num">2</span> Review</button></li>
+      <li><button type="button" class="stage-btn" data-goto="3" id="nav-3" disabled><span class="num">3</span> Analyze</button></li>
+      <li><button type="button" class="stage-btn" data-goto="4" id="nav-4" disabled><span class="num">4</span> Select 5</button></li>
+      <li><button type="button" class="stage-btn" data-goto="5" id="nav-5" disabled><span class="num">5</span> Normalize</button></li>
     </ol>
-    <p class="stages-note">Collect five accepted views, then export. Training is out of scope.</p>
+    <p class="stages-note">Review and analyze one photo at a time, pick five refs, then collect five accepted views. Training is out of scope.</p>
   </nav>
 
   <main id="main">
@@ -64,8 +66,8 @@
 
     <section id="stage-1" class="panel" data-stage="1">
       <header class="panel-head">
-        <h2>Prep images</h2>
-        <p>Add photos, review type/size/dimensions, then crop, rotate, or exclude before analysis. Originals stay untouched in this browser. Only the approved prepped copy is sent to Analyze and Generate.</p>
+        <h2>Upload images</h2>
+        <p>Add as many local files as you want. Next you’ll review them one by one. Original bytes stay in this browser. Flux gets the real file (or a same-format full-quality crop) — not a downscaled preview.</p>
       </header>
 
       <aside class="consent" aria-labelledby="consent-title">
@@ -80,10 +82,9 @@
       <aside class="limits-box" aria-labelledby="limits-title">
         <h3 id="limits-title">Accepted types and limits</h3>
         <ul class="limits-list">
-          <li><strong>Formats:</strong> JPEG, PNG, and WebP. HEIC/HEIF is accepted when this browser (or a built-in converter) can decode it; otherwise you will get a clear convert-to-JPEG/PNG/WebP message.</li>
-          <li><strong>Refs per generation:</strong> this app sends up to <strong>5</strong> prepped photos with each Klein run (the first 5 included). Pollinations lists <code>max_reference_images: 10</code> for <code>black-forest-labs/flux.2-klein-4b</code>. Black Forest Labs’ own Klein 4B API documents a maximum of <strong>4</strong> input images. See Help for sources.</li>
-          <li><strong>Recommended size:</strong> about 1024&nbsp;px on the long edge. The app downscales working copies to 1024&nbsp;px JPEG (quality 0.85) before API calls. Klein output is at least 256&nbsp;px per side and at most 2,359,296 pixels (~2.4&nbsp;MP).</li>
-          <li><strong>Upload ceilings (Pollinations):</strong> images in media storage up to 32&nbsp;MiB (larger returns 413). Multipart media uploads up to 400&nbsp;MiB; base64 JSON uploads up to 100&nbsp;MiB. No separate request-size cap is documented for <code>POST /v1/images/edits</code>.</li>
+          <li><strong>Formats:</strong> JPEG, PNG, and WebP. HEIC/HEIF is decoded when this browser can; otherwise you’ll be asked to convert it.</li>
+          <li><strong>What Flux receives:</strong> the original file bytes and MIME type, unless you crop or rotate, in which case a full-resolution export in the same format is sent (PNG stays PNG; JPEG at quality 0.95). Nothing is silently downscaled for generation.</li>
+          <li><strong>Klein:</strong> min 256 px per side, about 2.4 MP output max (2,359,296 pixels). Pollinations image uploads: 32 MiB. If a file is over the cap, you’ll be warned and can choose what to do.</li>
         </ul>
       </aside>
 
@@ -102,97 +103,157 @@
       <ul id="photo-grid" class="photo-grid" aria-label="Uploaded references"></ul>
 
       <footer class="panel-foot">
-        <button type="button" class="btn btn-primary" id="to-analyze" disabled>Continue to analysis</button>
-        <p id="stage1-hint" class="hint">Check consent and add at least one included photo to continue.</p>
+        <button type="button" class="btn btn-primary" id="to-review" disabled>Start one-by-one review</button>
+        <p id="stage1-hint" class="hint">Check consent and add at least one photo to continue.</p>
       </footer>
     </section>
 
-    <dialog id="prep-dialog" class="prep-dialog" aria-labelledby="prep-title">
-      <div class="prep-dialog-inner">
-        <header class="prep-dialog-head">
-          <h3 id="prep-title">Prep photo</h3>
-          <button type="button" class="btn btn-ghost btn-sm" id="prep-close">Close</button>
-        </header>
-        <p id="prep-file-meta" class="muted small"></p>
-        <div class="prep-stage-wrap">
-          <div id="prep-stage" class="prep-stage">
-            <canvas id="prep-canvas"></canvas>
-            <div id="crop-box" class="crop-box" hidden>
-              <span class="handle" data-handle="nw"></span>
-              <span class="handle" data-handle="n"></span>
-              <span class="handle" data-handle="ne"></span>
-              <span class="handle" data-handle="e"></span>
-              <span class="handle" data-handle="se"></span>
-              <span class="handle" data-handle="s"></span>
-              <span class="handle" data-handle="sw"></span>
-              <span class="handle" data-handle="w"></span>
-            </div>
-            <div id="suggest-box" class="suggest-box" hidden></div>
-          </div>
-        </div>
-        <div id="suggest-notes" class="suggest-notes" hidden></div>
-        <div class="prep-actions">
-          <button type="button" class="btn btn-secondary" id="prep-rotate-left">Rotate left</button>
-          <button type="button" class="btn btn-secondary" id="prep-rotate-right">Rotate right</button>
-          <button type="button" class="btn btn-ghost" id="prep-reset-crop">Reset box</button>
-          <button type="button" class="btn btn-secondary" id="prep-suggest">AI suggest crop</button>
-          <button type="button" class="btn btn-primary" id="prep-approve-suggest" hidden>Approve suggestion</button>
-          <button type="button" class="btn btn-secondary" id="prep-adjust-suggest" hidden>Adjust suggestion</button>
-          <button type="button" class="btn btn-ghost" id="prep-reject-suggest" hidden>Reject suggestion</button>
-          <button type="button" class="btn btn-primary" id="prep-apply">Apply prep</button>
-        </div>
-        <p id="prep-hint" class="hint">Drag the box to select the person or area. AI suggestions are drawn as an overlay and do nothing until you approve or adjust them. Apply writes a prepped copy; the original file stays untouched.</p>
-      </div>
-    </dialog>
-
     <section id="stage-2" class="panel" data-stage="2" hidden>
       <header class="panel-head">
-        <h2>Image analysis</h2>
-        <p>Analyze sends the approved prepped copies (not the untouched originals) to a Pollinations vision model and fills the seed-shot checklist. You can correct any tag by hand.</p>
+        <h2 id="review-title">Review image 1 of 1</h2>
+        <p>Name it, add labels, rotate or crop if needed, then Save and go to the next image. Save writes a full-quality copy only when you crop or rotate. The original file stays untouched.</p>
       </header>
 
-      <div class="split">
+      <div class="wizard-layout">
         <div>
-          <div class="toolbar">
-            <h3 class="subhead">Reference tags</h3>
-            <button type="button" class="btn btn-secondary" id="analyze-btn">Analyze</button>
+          <div class="prep-stage-wrap wizard-stage-wrap">
+            <div id="review-stage" class="prep-stage">
+              <canvas id="review-canvas"></canvas>
+              <div id="crop-box" class="crop-box" hidden>
+                <span class="handle" data-handle="nw"></span>
+                <span class="handle" data-handle="n"></span>
+                <span class="handle" data-handle="ne"></span>
+                <span class="handle" data-handle="e"></span>
+                <span class="handle" data-handle="se"></span>
+                <span class="handle" data-handle="s"></span>
+                <span class="handle" data-handle="sw"></span>
+                <span class="handle" data-handle="w"></span>
+              </div>
+            </div>
           </div>
-          <p id="analyze-note" class="banner" hidden></p>
-          <p id="analyze-cost" class="hint">Uses <code>openai/gpt-5.4-nano</code> (token-priced, quest-payable). Typically a small fraction of a pollen.</p>
-          <ul id="tag-list" class="tag-list" aria-label="Tag each photo"></ul>
+          <div class="prep-actions">
+            <button type="button" class="btn btn-secondary" id="review-rotate-left">Rotate left</button>
+            <button type="button" class="btn btn-secondary" id="review-rotate-right">Rotate right</button>
+            <button type="button" class="btn btn-ghost" id="review-reset-crop">Reset crop</button>
+          </div>
         </div>
-        <aside class="coverage" aria-labelledby="coverage-title">
-          <h3 id="coverage-title" class="subhead">Seed shot checklist</h3>
-          <p class="muted small">Front close-up, front full body, left and right three-quarter close-ups, profile, three-quarter waist-up, back full body.</p>
-          <p id="next-shot" class="next-shot" role="status"></p>
-          <ul id="shot-list" class="shot-list"></ul>
-          <div class="identity" id="identity-box" hidden>
-            <h3 class="subhead">Identity</h3>
-            <p id="identity-text"></p>
+        <aside class="wizard-side">
+          <div id="size-frame" class="size-frame is-green" aria-live="polite">
+            <h3 class="subhead">Size frame</h3>
+            <p id="size-frame-type" class="size-kicker">Type: —</p>
+            <p id="size-frame-dims">Crop: —</p>
+            <p id="size-frame-bytes">File: —</p>
+            <p id="size-frame-limits" class="muted small">Klein min 256 px/side, max ~2.4 MP output, 32 MiB upload cap.</p>
+            <p id="size-frame-status" class="size-status">—</p>
+          </div>
+          <p id="overlimit-box" class="banner warn" hidden></p>
+          <div id="overlimit-actions" class="prep-actions" hidden>
+            <button type="button" class="btn btn-secondary" id="keep-full-btn">Keep full file</button>
+            <button type="button" class="btn btn-ghost" id="shrink-for-api-btn">Make a smaller API copy</button>
           </div>
           <label class="field">
-            <span>Trigger word</span>
-            <input type="text" id="trigger-word" value="crswxyz" maxlength="40" autocomplete="off">
+            <span>Name</span>
+            <input type="text" id="review-name" maxlength="80" autocomplete="off">
           </label>
+          <fieldset class="chip-set">
+            <legend>Angle</legend>
+            <div id="angle-chips" class="chips" role="group" aria-label="Angle"></div>
+          </fieldset>
+          <fieldset class="chip-set">
+            <legend>Framing</legend>
+            <div id="framing-chips" class="chips" role="group" aria-label="Framing"></div>
+          </fieldset>
           <label class="field">
-            <span>Class word</span>
-            <input type="text" id="class-word" value="person" maxlength="40" autocomplete="off">
+            <span>Notes</span>
+            <textarea id="review-notes" rows="3" maxlength="400" placeholder="Optional notes for this photo"></textarea>
           </label>
-          <p class="note">Face-lock: later generations always use the prepped references, never a previous generated output. Untouched originals stay in the export. Captions should be trigger + class + only what varies.</p>
+          <p id="review-hint" class="hint">Drag the box to select the person or area. Thumbnails in the grid are previews only.</p>
         </aside>
       </div>
 
       <footer class="panel-foot">
-        <button type="button" class="btn btn-ghost" data-goto="1">Back to prep</button>
-        <button type="button" class="btn btn-primary" id="to-normalize">Continue to normalization</button>
+        <button type="button" class="btn btn-ghost" id="review-back">Back</button>
+        <button type="button" class="btn btn-ghost" id="review-exclude">Exclude</button>
+        <button type="button" class="btn btn-secondary" id="review-save">Save</button>
+        <button type="button" class="btn btn-primary" id="review-next">Save and next</button>
       </footer>
     </section>
 
     <section id="stage-3" class="panel" data-stage="3" hidden>
       <header class="panel-head">
-        <h2>Normalization goal</h2>
-        <p>Collect five accepted views. Pollinations runs FLUX.2 Klein 4B with up to 5 prepped refs (the first 5 included photos). Grok Imagine, Gemini, and Flux (BFL) stay in manual mode: copy a prompt, run it in that app, and drop the result back.</p>
+        <h2 id="analyze-title">Analyze image 1 of 1</h2>
+        <p>Submit one image at a time. Review the tags, then Approve or Edit, and move to the next. A smaller preview may be sent to the vision model only; that is labeled in the log as “analysis preview only.” Flux still gets full-quality files later.</p>
       </header>
+
+      <div class="wizard-layout">
+        <div>
+          <div class="thumb analyze-preview" id="analyze-preview-wrap"><img id="analyze-preview" alt="Photo being analyzed"></div>
+        </div>
+        <aside class="wizard-side">
+          <p id="analyze-file-meta" class="muted small"></p>
+          <div class="toolbar">
+            <button type="button" class="btn btn-secondary" id="analyze-btn">Analyze this image</button>
+          </div>
+          <p id="analyze-note" class="banner" hidden></p>
+          <p id="analyze-cost" class="hint">Uses <code>openai/gpt-5.4-nano</code> (token-priced, quest-payable). Typically a small fraction of a pollen.</p>
+          <div id="analyze-result" class="analyze-result" hidden>
+            <label class="field">Angle / framing
+              <select id="analyze-shot"></select>
+            </label>
+            <label class="field">Quality notes / caption
+              <textarea id="analyze-caption" rows="4"></textarea>
+            </label>
+            <p id="identity-line" class="muted small" hidden></p>
+          </div>
+        </aside>
+      </div>
+
+      <footer class="panel-foot">
+        <button type="button" class="btn btn-ghost" data-goto="2">Back to review</button>
+        <button type="button" class="btn btn-secondary" id="analyze-edit">Edit tags</button>
+        <button type="button" class="btn btn-primary" id="analyze-approve" disabled>Approve and next</button>
+      </footer>
+    </section>
+
+    <section id="stage-4" class="panel" data-stage="4" hidden>
+      <header class="panel-head">
+        <h2>Select 5 for normalization</h2>
+        <p>More than five photos are approved. Pick the five that will be sent to Flux as references. A suggested set is pre-checked for coverage (a face close-up, varied angles, and a full body). You confirm the final five.</p>
+      </header>
+      <p id="select-hint" class="hint"></p>
+      <ul id="select-grid" class="select-grid" aria-label="Approved photos"></ul>
+      <footer class="panel-foot">
+        <button type="button" class="btn btn-ghost" data-goto="3">Back to analysis</button>
+        <button type="button" class="btn btn-primary" id="confirm-select" disabled>Use these 5 for normalization</button>
+      </footer>
+    </section>
+
+    <section id="stage-5" class="panel" data-stage="5" hidden>
+      <header class="panel-head">
+        <h2>Normalization goal</h2>
+        <p>Collect five accepted views. Every generated shot uses the same studio background and clothing so the set is comparable. Pollinations runs FLUX.2 Klein 4B with the five selected full-quality refs.</p>
+      </header>
+
+      <aside class="norm-settings" aria-labelledby="norm-settings-title">
+        <h3 id="norm-settings-title" class="subhead">Normalization settings</h3>
+        <label class="field">
+          <span>Background</span>
+          <select id="norm-background">
+            <option value="grey-seamless" selected>Plain light grey studio seamless, even soft lighting</option>
+            <option value="white-cyc" disabled>White cyclorama — coming later</option>
+            <option value="outdoor-open" disabled>Open shade outdoors — coming later</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Clothing</span>
+          <select id="norm-clothing">
+            <option value="jeans-white-tee" selected>Blue jeans and a plain white t-shirt</option>
+            <option value="black-tee-jeans" disabled>Black t-shirt and jeans — coming later</option>
+            <option value="keep-original" disabled>Keep each ref’s clothing — coming later</option>
+          </select>
+        </label>
+        <p class="muted small">Only the current defaults are wired into the prompt. Other options will be added later.</p>
+      </aside>
 
       <div class="goal" aria-labelledby="goal-title">
         <div class="goal-meter" aria-hidden="true">
@@ -201,7 +262,7 @@
         <div>
           <h3 id="goal-title" class="subhead">Five-image goal</h3>
           <p id="goal-count" class="goal-count">0 of 5 accepted</p>
-          <p class="muted small">Only accepted results count. Untouched originals are kept separately and included in the export, alongside any prepped copies.</p>
+          <p class="muted small">Only accepted results count. Untouched originals and any full-quality preps are included in the export.</p>
         </div>
         <ol id="goal-slots" class="goal-slots" aria-label="Accepted slots"></ol>
       </div>
@@ -220,7 +281,7 @@
         <p id="cost-estimate" class="cost-estimate"></p>
         <div id="manual-box" class="manual-box" hidden>
           <h4 class="subhead">Manual mode</h4>
-          <p class="muted small">This provider is not wired. Copy the prompt, attach the <strong>prepped</strong> reference photos in the consumer app, then upload the result back.</p>
+          <p class="muted small">This provider is not wired. Copy the prompt, attach the <strong>full-quality</strong> reference photos in the consumer app, then upload the result back.</p>
           <textarea id="manual-prompt" class="manual-prompt" rows="6" readonly></textarea>
           <div class="gen-actions">
             <button type="button" class="btn btn-secondary" id="copy-prompt-btn">Copy prompt</button>
@@ -252,16 +313,15 @@
       </div>
       <div class="export-row" id="export-row">
         <button type="button" class="btn btn-secondary" id="export-btn-always">Export what I have</button>
-        <p class="hint">Downloads a zip of originals, accepted views, matching <code>.txt</code> captions, and <code>log.json</code>.</p>
+        <p class="hint">Downloads a zip of originals, full-quality preps, accepted views, matching <code>.txt</code> captions, and <code>log.json</code>.</p>
       </div>
 
       <footer class="panel-foot">
-        <button type="button" class="btn btn-ghost" data-goto="2">Back to analysis</button>
+        <button type="button" class="btn btn-ghost" data-goto="4">Back</button>
         <button type="button" class="btn btn-ghost" id="reset-btn">Reset prototype</button>
       </footer>
     </section>
   </main>
-
 
   <section id="log-panel" class="log-panel" aria-labelledby="live-log-title">
     <div class="log-panel-head">
@@ -275,35 +335,20 @@
     <ol id="live-log" class="live-log"></ol>
   </section>
 
-
   <section id="help" class="help-section" aria-labelledby="help-title">
     <h2 id="help-title">Help: reference limits</h2>
-    <p>Figures below were checked on 1 December 2026. Pollinations says the live catalog is authoritative when it differs from upstream docs.</p>
-    <h3>How many reference images?</h3>
+    <p>Figures were checked on 1 December 2026. Pollinations says the live catalog is authoritative when it differs from upstream docs.</p>
     <ul>
-      <li><strong>This app:</strong> up to 5 refs per Klein generation, using the first 5 included (not excluded) prepped photos. You can upload more; analysis can see all included photos, but generation truncates to 5.</li>
-      <li><strong>Pollinations, Klein 4B:</strong> the live catalog entry for <code>black-forest-labs/flux.2-klein-4b</code> reports <code>max_reference_images: 10</code> and describes editing “up to 2.4 megapixels using reference pictures.” Source: <a href="https://gen.pollinations.ai/image/models" target="_blank" rel="noopener">GET https://gen.pollinations.ai/image/models</a> (fetched 1 Dec 2026). Pollinations documents that <code>max_reference_images</code> on <a href="https://gen.pollinations.ai/docs" target="_blank" rel="noopener">gen.pollinations.ai/docs</a> is the number of reference/vision images a model will accept, and that discovery responses win over upstream provider docs.</li>
-      <li><strong>Black Forest Labs, Klein 4B and 9B:</strong> up to <strong>4</strong> reference images (<code>input_image</code> … <code>input_image_4</code>) in both the API and the BFL playground. Sources: <a href="https://help.bfl.ai/articles/6944273991-what-are-the-flux-2-technical-specifications" target="_blank" rel="noopener">BFL FLUX.2 technical specifications</a> and <a href="https://docs.bfl.ai/guides/prompting_unified_reference" target="_blank" rel="noopener">BFL prompt reference</a>.</li>
-      <li>So “docs say up to 10” is the Pollinations catalog cap for this model, not BFL’s native Klein limit of 4. This app’s cap of 5 sits between those two numbers. If a 5-ref request is rejected upstream, drop to 4 included photos and retry.</li>
-    </ul>
-    <h3>Upload and request size</h3>
-    <ul>
-      <li><strong>Media storage images:</strong> up to 32 MiB; larger uploads return 413; unreadable images return 400. Source: Pollinations API docs, Media Storage (<a href="https://github.com/pollinations/pollinations/blob/main/APIDOCS.md" target="_blank" rel="noopener">APIDOCS.md</a>, also <a href="https://gen.pollinations.ai/docs" target="_blank" rel="noopener">gen.pollinations.ai/docs</a>).</li>
-      <li><strong>media.pollinations.ai uploads:</strong> multipart FormData and raw file bodies up to 400 MiB; base64 JSON uploads up to 100 MiB. 100 uploads/minute per account, then 429. Files use a 30-day lifecycle. Same sources.</li>
-      <li><strong><code>POST /v1/images/edits</code>:</strong> accepts JSON image URLs or multipart file uploads, with repeated <code>image=</code> fields for multi-ref models including Klein 4B. No separate request-body size cap is documented for this endpoint (unlike the 25 MB cap on transcriptions). Source: APIDOCS.md, “Multipart uploads in depth” and the edits endpoint reference.</li>
-      <li>This app does not upload raw camera originals to Analyze or Generate. It sends a downscaled JPEG working copy (long edge 1024 px, quality 0.85), or an approved crop/rotate of that workflow, and keeps the original file only in the browser (and in the export zip).</li>
-    </ul>
-    <h3>Accepted formats and recommended dimensions</h3>
-    <ul>
-      <li><strong>In this app:</strong> JPEG, PNG, WebP. HEIC/HEIF is tried natively, then with a browser-side converter; if both fail, the file is not used and you are asked to convert it.</li>
-      <li>Pollinations does not publish a dedicated input-MIME list for edits. Output examples in the docs include JPEG, PNG, WebP, GIF, and SVG depending on the model. HEIC is not listed. Source: APIDOCS.md image endpoints.</li>
-      <li><strong>Klein output size on Pollinations:</strong> at least 256 px per side and at most 2,359,296 total pixels (~2.4 MP). Default width in the image API is 1024. Source: APIDOCS.md <code>width</code> parameter notes for <code>black-forest-labs/flux.2-klein-4b</code>; the catalog description also says “up to 2.4 megapixels.”</li>
-      <li><strong>Recommendation:</strong> give the model a sharp, unobstructed face plus at least one full-body frame. Crop out other people, heavy props, and sunglasses that hide the eyes when you can. A long edge around 1024 px is enough; larger files are downscaled automatically.</li>
+      <li><strong>This app</strong> sends up to 5 full-quality refs per Klein generation, chosen in the Select 5 step (or all approved photos if there are five or fewer).</li>
+      <li><strong>Pollinations Klein 4B</strong> lists <code>max_reference_images: 10</code> and “up to 2.4 megapixels.” Source: <a href="https://gen.pollinations.ai/image/models" target="_blank" rel="noopener">GET /image/models</a>. Output size: at least 256 px per side, at most 2,359,296 pixels. Source: APIDOCS.md.</li>
+      <li><strong>BFL Klein 4B</strong> documents a maximum of 4 input images. Sources: <a href="https://help.bfl.ai/articles/6944273991-what-are-the-flux-2-technical-specifications" target="_blank" rel="noopener">BFL specs</a> and <a href="https://docs.bfl.ai/guides/prompting_unified_reference" target="_blank" rel="noopener">prompt reference</a>.</li>
+      <li><strong>Uploads:</strong> media images up to 32 MiB (413 if larger). Multipart media up to 400 MiB; base64 JSON up to 100 MiB. Sources: APIDOCS.md and <a href="https://gen.pollinations.ai/docs" target="_blank" rel="noopener">gen.pollinations.ai/docs</a>.</li>
+      <li>Downscaled copies are for on-screen thumbnails and, if needed, an <em>analysis preview only</em>. They are never silently sent to Flux.</li>
     </ul>
   </section>
 
   <footer class="site-foot">
-    <p><a href="https://pollinations.ai/?ref=badge">Built with pollinations.ai</a> · Character Reference Studio v2.2.0 · Not for LoRA training in this build.</p>
+    <p><a href="https://pollinations.ai/?ref=badge">Built with pollinations.ai</a> · Character Reference Studio v3.0.0 · Not for LoRA training in this build.</p>
   </footer>
 </body>
 </html>

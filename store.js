@@ -5,6 +5,11 @@
 
   var MAX_DIM = 1024;
   var JPEG_QUALITY = 0.85;
+  var THUMB_DIM = 1024;
+  var JPEG_EXPORT_QUALITY = 0.95;
+  var MIN_SIDE = 256;
+  var MAX_PIXELS = 2359296;
+  var MAX_UPLOAD_BYTES = 32 * 1024 * 1024;
   var DB_NAME = "crs-studio";
   var DB_VERSION = 1;
   var listeners = [];
@@ -187,16 +192,44 @@
     });
   }
 
+  function idbDelete(store, key) {
+    return openDb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var tx = db.transaction(store, "readwrite");
+        tx.objectStore(store).delete(key);
+        tx.oncomplete = function () { resolve(); };
+        tx.onerror = function () { reject(tx.error || new Error("IndexedDB delete failed")); };
+      });
+    });
+  }
+
+  function listFileKeys() {
+    return openDb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var tx = db.transaction("files", "readonly");
+        var req = tx.objectStore("files").getAllKeys();
+        req.onsuccess = function () { resolve(req.result || []); };
+        req.onerror = function () { reject(req.error); };
+      });
+    });
+  }
+
   function saveBundle(meta, files) {
     var t0 = Date.now();
+    var wanted = Object.keys(files || {});
     return idbPut("kv", "meta", meta).then(function () {
-      var jobs = [];
-      Object.keys(files || {}).forEach(function (k) {
-        jobs.push(idbPut("files", k, files[k]));
+      return listFileKeys().then(function (existing) {
+        var jobs = [];
+        wanted.forEach(function (k) {
+          jobs.push(idbPut("files", k, files[k]));
+        });
+        (existing || []).forEach(function (k) {
+          if (wanted.indexOf(k) === -1) jobs.push(idbDelete("files", k));
+        });
+        return Promise.all(jobs);
       });
-      return Promise.all(jobs);
     }).then(function () {
-      var n = Object.keys(files || {}).length;
+      var n = wanted.length;
       log("info", "save", "IndexedDB save ok (" + n + " file(s), " + (Date.now() - t0) + " ms)");
       return { ok: true, files: n, ms: Date.now() - t0 };
     }).catch(function (err) {
@@ -408,6 +441,146 @@
     });
   }
 
+
+  function cloneFile(file, name, type) {
+    var destName = name || (file && file.name) || "photo";
+    var destType = type || (file && file.type) || "application/octet-stream";
+    return file.arrayBuffer().then(function (buf) {
+      return new File([buf], destName, { type: destType, lastModified: (file && file.lastModified) || Date.now() });
+    });
+  }
+
+  function extForMime(mime) {
+    if (mime === "image/png") return "png";
+    if (mime === "image/webp") return "webp";
+    if (mime === "image/jpeg") return "jpg";
+    return "img";
+  }
+
+  function canvasToBlob(canvas, mime, quality) {
+    mime = mime || "image/jpeg";
+    return new Promise(function (resolve, reject) {
+      if (canvas.toBlob) {
+        canvas.toBlob(function (blob) {
+          if (!blob) return reject(new Error("canvas.toBlob returned empty"));
+          resolve(blob);
+        }, mime, quality);
+      } else {
+        try {
+          var url = canvas.toDataURL(mime, quality);
+          var parts = url.split(",");
+          var bin = atob(parts[1] || "");
+          var arr = new Uint8Array(bin.length);
+          for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+          resolve(new Blob([arr], { type: mime }));
+        } catch (e) { reject(e); }
+      }
+    });
+  }
+
+  function drawSourceToCanvas(file, opts) {
+    opts = opts || {};
+    var rotation = ((opts.rotation || 0) % 360 + 360) % 360;
+    var crop = opts.crop || null;
+    var maxDim = opts.maxDim || 0;
+    return decodeToBitmap(file).then(function (bmp) {
+      var sw = bmp.width, sh = bmp.height;
+      var rot = rotatedSize(sw, sh, rotation);
+      var full = document.createElement("canvas");
+      full.width = rot.width;
+      full.height = rot.height;
+      var ctx = full.getContext("2d");
+      ctx.save();
+      var r = rotation;
+      if (r === 90) { ctx.translate(sh, 0); ctx.rotate(Math.PI / 2); }
+      else if (r === 180) { ctx.translate(sw, sh); ctx.rotate(Math.PI); }
+      else if (r === 270) { ctx.translate(0, sw); ctx.rotate(-Math.PI / 2); }
+      ctx.drawImage(bmp._img || bmp, 0, 0, sw, sh);
+      ctx.restore();
+      if (bmp.close) bmp.close();
+      var sx = 0, sy = 0, cw = full.width, ch = full.height;
+      if (crop && crop.w > 0 && crop.h > 0) {
+        sx = Math.max(0, Math.round(crop.x * full.width));
+        sy = Math.max(0, Math.round(crop.y * full.height));
+        cw = Math.max(1, Math.round(crop.w * full.width));
+        ch = Math.max(1, Math.round(crop.h * full.height));
+        if (sx + cw > full.width) cw = Math.max(1, full.width - sx);
+        if (sy + ch > full.height) ch = Math.max(1, full.height - sy);
+      }
+      var scale = 1;
+      if (maxDim && maxDim > 0) scale = Math.min(1, maxDim / Math.max(cw, ch));
+      var dw = Math.max(1, Math.round(cw * scale));
+      var dh = Math.max(1, Math.round(ch * scale));
+      var out = document.createElement("canvas");
+      out.width = dw;
+      out.height = dh;
+      out.getContext("2d").drawImage(full, sx, sy, cw, ch, 0, 0, dw, dh);
+      return { canvas: out, width: dw, height: dh, cropPx: { x: sx, y: sy, w: cw, h: ch }, rotation: rotation, downscaled: scale < 1 };
+    });
+  }
+
+  function isIdentityTransform(opts) {
+    opts = opts || {};
+    var r = ((opts.rotation || 0) % 360 + 360) % 360;
+    var c = opts.crop;
+    var full = !c || (c.x <= 0.0001 && c.y <= 0.0001 && c.w >= 0.999 && c.h >= 0.999);
+    return r === 0 && full;
+  }
+
+  function exportFullQuality(file, opts) {
+    opts = opts || {};
+    var mime = opts.mime || file.type || "image/jpeg";
+    if (mime !== "image/png" && mime !== "image/webp") mime = mime === "image/jpeg" ? "image/jpeg" : (file.type || "image/jpeg");
+    if (isIdentityTransform(opts)) {
+      return cloneFile(file, file.name, file.type || mime).then(function (cloned) {
+        return nativeDimensions(cloned).then(function (dims) {
+          return { file: cloned, blob: cloned, width: dims.width, height: dims.height, mime: cloned.type || mime, identity: true, downscaled: false };
+        });
+      });
+    }
+    var quality = mime === "image/png" ? undefined : (opts.quality == null ? JPEG_EXPORT_QUALITY : opts.quality);
+    return drawSourceToCanvas(file, { rotation: opts.rotation || 0, crop: opts.crop, maxDim: 0 }).then(function (drawn) {
+      return canvasToBlob(drawn.canvas, mime, quality).then(function (blob) {
+        var ext = extForMime(mime);
+        var name = (opts.name || file.name || "photo").replace(/\.[^.]+$/, "") + "." + ext;
+        var out = new File([blob], name, { type: mime });
+        return { file: out, blob: blob, width: drawn.width, height: drawn.height, mime: mime, identity: false, downscaled: false };
+      });
+    });
+  }
+
+  function makeThumb(file, opts) {
+    opts = opts || {};
+    var maxDim = opts.maxDim || THUMB_DIM;
+    return drawSourceToCanvas(file, { rotation: opts.rotation || 0, crop: opts.crop, maxDim: maxDim }).then(function (drawn) {
+      return canvasToBlob(drawn.canvas, "image/jpeg", JPEG_QUALITY).then(function (blob) {
+        return { blob: blob, width: drawn.width, height: drawn.height, downscaled: drawn.downscaled, previewOnly: true };
+      });
+    });
+  }
+
+  function cropPixelSize(origW, origH, rotation, crop) {
+    var rot = rotatedSize(origW, origH, rotation || 0);
+    var c = crop || { x: 0, y: 0, w: 1, h: 1 };
+    var w = Math.max(1, Math.round((c.w || 1) * rot.width));
+    var h = Math.max(1, Math.round((c.h || 1) * rot.height));
+    return { width: w, height: h, pixels: w * h, rotWidth: rot.width, rotHeight: rot.height };
+  }
+
+  function sizeFrame(info) {
+    var width = info.width || 0, height = info.height || 0, bytes = info.bytes || 0;
+    var sidesOk = width >= MIN_SIDE && height >= MIN_SIDE;
+    var underPixels = width * height <= MAX_PIXELS;
+    var underBytes = bytes <= MAX_UPLOAD_BYTES;
+    var tone = "green";
+    var reasons = [];
+    if (!sidesOk) { tone = "red"; reasons.push("A side is under " + MIN_SIDE + " px (Klein minimum)."); }
+    if (!underBytes) { tone = "red"; reasons.push("File is over the 32 MiB Pollinations image upload cap."); }
+    if (sidesOk && underBytes && !underPixels) { tone = "yellow"; reasons.push("Over Klein’s ~2.4 MP output cap (" + MAX_PIXELS.toLocaleString() + " pixels). The input can still be sent at full quality."); }
+    if (tone === "green") reasons.push("Within Klein min 256 px/side, under 32 MiB, and at or under ~2.4 MP.");
+    return { tone: tone, width: width, height: height, pixels: width * height, bytes: bytes, sidesOk: sidesOk, underPixels: underPixels, underBytes: underBytes, reasons: reasons };
+  }
+
   global.CRSUtil = {
     MAX_DIM: MAX_DIM,
     JPEG_QUALITY: JPEG_QUALITY,
@@ -418,6 +591,17 @@
     setLog: setLog,
     logText: logText,
     downscale: downscale,
+    THUMB_DIM: THUMB_DIM,
+    JPEG_EXPORT_QUALITY: JPEG_EXPORT_QUALITY,
+    MIN_SIDE: MIN_SIDE,
+    MAX_PIXELS: MAX_PIXELS,
+    MAX_UPLOAD_BYTES: MAX_UPLOAD_BYTES,
+    cloneFile: cloneFile,
+    exportFullQuality: exportFullQuality,
+    makeThumb: makeThumb,
+    cropPixelSize: cropPixelSize,
+    sizeFrame: sizeFrame,
+    isIdentityTransform: isIdentityTransform,
     formatMb: formatMb,
     sniffImageType: sniffImageType,
     readHeader: readHeader,

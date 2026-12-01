@@ -10,25 +10,26 @@ Open `index.html` or from this folder:
 python3 -m http.server 8765
 ```
 
-Then visit `http://localhost:8765`. Version **2.2.0**.
+Then visit `http://localhost:8765`. Version **3.0.0**.
 
 ## What works
 
-1. **Prep images** — local file picker and drag-and-drop, with a consent note for photos of real people. Each file’s type, size in MB, and pixel dimensions are shown. JPEG, PNG, and WebP are accepted. HEIC/HEIF is decoded in the browser when possible (native decode, then a converter); otherwise a clear convert-to-JPEG/PNG/WebP message is shown. Per photo you can drag a crop box, rotate, exclude, or ask for an AI crop suggestion (a vision call). Suggestions appear as an overlay and do nothing until you approve, adjust, or reject them. Originals stay untouched in the browser; only the approved prepped copy is sent to Analyze and Generate. Work is saved in IndexedDB so a Connect redirect does not wipe the photos. A visible log records intake, prep, analyze, generate, and saves. Keys are never logged.
-2. **Sign-in** — Pollinations Connect (BYOP). Use **Connect Pollen** (enter.pollinations.ai redirect) or **Paste key**. The `sk_` key stays in this tab (`sessionStorage` only). A publishable `pk_` App Key can be put in `<meta name="pollinations-app-key">` once one is registered with this page URL as a redirect URI; until then the fragment-flow fallback and paste-key path are used. Secret keys are never embedded in the app. The Pollinations credit badge stays in the footer.
-3. **Analyze** — sends the **prepped** photos (not the originals) to `openai/gpt-5.4-nano` at `gen.pollinations.ai/v1/chat/completions` (OpenAI-compatible `image_url` content) and fills the seed-shot checklist, identity note, and captions. You can override any tag. Bad JSON is handled without wiping your photos.
-4. **Generate** — the **Pollinations** button runs `black-forest-labs/flux.2-klein-4b` at about **0.005 pollen** per image (quest-payable). It posts `multipart/form-data` to `/v1/images/edits` with the **prepped** refs only (max 5, the first 5 included photos, repeated `image=` fields). **Regenerate** and **Run all remaining** (one at a time) are included. Rate, flag/reject, and accept still work; accepted results count toward 5.
-5. **Manual providers** — Grok Imagine, Gemini, and Flux (BFL) show a copyable prompt plus an upload-result-back control. Uploaded results count like generated ones.
-6. **Export** — zip of untouched originals + prepped working copies used for generation + accepted views, matching `.txt` captions (trigger + class + varying details), and `log.json`. Uses JSZip from a CDN.
-7. **Log** — a visible log of intake (type, MB, pixels), prep actions, analyze and generate HTTP status/duration, saves, and errors. Copy or download the log. Keys are never logged.
-
-Working copies sent to the API are downscaled in the browser to about 1024px JPEG (quality 0.85).
+1. **Upload** — local file picker and drag-and-drop, with a consent note for photos of real people. JPEG, PNG, and WebP are accepted. HEIC/HEIF is decoded in the browser when possible; otherwise a convert message is shown. Each file is cloned into memory immediately so later review and save still have the bytes. Work is saved in IndexedDB as original Blobs (not data URLs). A visible log records intake, review, analyze, generate, and saves. Keys are never logged.
+2. **Review (one by one)** — “Image 1 of N”: name, angle/framing chips, notes, simple rotate and crop. A size frame shows the current crop’s pixels and MB against Klein’s min 256 px/side, ~2.4 MP output, and the 32 MiB upload cap, plus the file type, in green / yellow / red. Save, then Next. Default crop is the full image, so an uncropped photo is not re-encoded.
+3. **Full-quality send files** — uncropped photos are sent to Flux as the original bytes with the real MIME type. Cropped or rotated photos are exported in the same format at full resolution (PNG stays PNG; JPEG at quality 0.95). Thumbnails are UI previews only. If a file is over 32 MiB, the app warns and lets you choose “keep full file” or “make a smaller API copy”; nothing is silently downscaled. A reduced copy may be used for the vision analysis call only, and is labeled in the log as “analysis preview only.”
+4. **Sign-in** — Pollinations Connect (BYOP). Use **Connect Pollen** (enter.pollinations.ai redirect) or **Paste key**. The `sk_` key stays in this tab (`sessionStorage` only). A publishable `pk_` App Key can be put in `<meta name="pollinations-app-key">` once one is registered with this page URL as a redirect URI; until then the fragment-flow fallback and paste-key path are used. Secret keys are never embedded in the app. The Pollinations credit badge stays in the footer.
+5. **Analyze** — submit **one image at a time** to `openai/gpt-5.4-nano`. Review the tags, Approve or Edit, then move to the next. If the vision service blocks an image (content safety), you can still tag it yourself and approve. Bad JSON does not wipe your photos.
+6. **Select 5** — if more than five photos are approved, a review screen suggests a coverage set (face close-up, varied angles, full body). You confirm the five refs that will be sent to Flux.
+7. **Normalize** — every generated shot uses a standard plain light grey studio seamless background and standard clothing (blue jeans and a plain white t-shirt). A Normalization settings panel exposes those as dropdowns; other options are marked “coming later.” Pollinations runs `black-forest-labs/flux.2-klein-4b` at about **0.005 pollen** per image (quest-payable) with the five selected full-quality refs. Rate, accept, reject, regenerate, and **Run all remaining** (stops once five are accepted) are included.
+8. **Manual providers** — Grok Imagine, Gemini, and ChatGPT Images show a copyable prompt plus an upload-result-back control. Uploaded results count like generated ones.
+9. **Export** — zip of untouched originals, any full-quality send copies, accepted views, matching `.txt` captions, and `log.json`. Uses JSZip from a CDN.
+10. **Log** — intake (type, MB, pixels), review saves, MIME type and byte size sent to Flux, analyze and generate HTTP status/duration, and errors. Copy or download the log. Keys are never logged.
 
 ## Reference limits (checked 1 December 2026)
 
 Documented in the in-app Help section as well.
 
-- **This app** sends up to **5** refs per Klein generation (the first 5 included, not excluded, prepped photos). You can upload more; analysis can see all included photos, generation truncates to 5.
+- **This app** sends up to **5** full-quality refs per Klein generation, chosen in the Select 5 step (or all approved photos if there are five or fewer).
 - **Pollinations, Klein 4B:** the live catalog entry for `black-forest-labs/flux.2-klein-4b` reports `max_reference_images: 10` and describes editing “up to 2.4 megapixels using reference pictures.” Source: [GET https://gen.pollinations.ai/image/models](https://gen.pollinations.ai/image/models) (fetched 1 Dec 2026). Pollinations documents that `max_reference_images` on [gen.pollinations.ai/docs](https://gen.pollinations.ai/docs) is the number of reference/vision images a model will accept, and that discovery responses win over upstream provider docs.
 - **Black Forest Labs, Klein 4B and 9B:** up to **4** reference images (`input_image` … `input_image_4`) in both the API and the BFL playground. Sources: [BFL FLUX.2 technical specifications](https://help.bfl.ai/articles/6944273991-what-are-the-flux-2-technical-specifications) and [BFL prompt reference](https://docs.bfl.ai/guides/prompting_unified_reference).
 - So “docs say up to 10” is the Pollinations catalog cap, not BFL’s native Klein limit of 4. This app’s cap of 5 sits between those two numbers. If a 5-ref request is rejected upstream, drop to 4 included photos and retry.
@@ -36,7 +37,7 @@ Documented in the in-app Help section as well.
 - **`POST /v1/images/edits`:** JSON image URLs or multipart file uploads, with repeated `image=` fields for multi-ref models including Klein 4B. No separate request-body size cap is documented for this endpoint (unlike the 25 MB cap on transcriptions). Same APIDOCS sources, “Multipart uploads in depth” and the edits endpoint reference.
 - **Formats in this app:** JPEG, PNG, WebP; HEIC/HEIF when decodable. Pollinations does not publish a dedicated input-MIME list for edits. Output examples in the docs include JPEG, PNG, WebP, GIF, and SVG depending on the model. HEIC is not listed.
 - **Klein output size on Pollinations:** at least 256 px per side and at most 2,359,296 total pixels (~2.4 MP). Default width in the image API is 1024. Source: APIDOCS.md `width` parameter notes for `black-forest-labs/flux.2-klein-4b`.
-- **Recommendation:** a sharp, unobstructed face plus at least one full-body frame. Crop out other people, heavy props, and sunglasses that hide the eyes when you can. A long edge around 1024 px is enough.
+- **Recommendation:** a sharp, unobstructed face close-up plus varied angles plus at least one full-body frame. Crop out other people, heavy props, and sunglasses that hide the eyes when you can. Do not downscale refs for Flux; send the original or a same-format full-quality crop.
 
 ## What is not included
 
