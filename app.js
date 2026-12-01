@@ -1,10 +1,10 @@
-/* Character Reference Studio v2.1.0
+/* Character Reference Studio v2.2.0
    Browser-only except calls to gen.pollinations.ai / enter.pollinations.ai.
    Never logs or embeds a secret key. */
 (function () {
   "use strict";
 
-  var VERSION = "2.1.0";
+  var VERSION = "2.2.0";
   var GEN_URL = "https://gen.pollinations.ai";
   var ENTER_URL = "https://enter.pollinations.ai";
   var CHAT_PATH = "/v1/chat/completions";
@@ -130,9 +130,29 @@
     liveLog: document.getElementById("live-log"),
     copyLogBtn: document.getElementById("copy-log-btn"),
     downloadLogBtn: document.getElementById("download-log-btn"),
-    saveStatus: document.getElementById("save-status")
+    saveStatus: document.getElementById("save-status"),
+    intakeNote: document.getElementById("intake-note"),
+    prepDialog: document.getElementById("prep-dialog"),
+    prepTitle: document.getElementById("prep-title"),
+    prepClose: document.getElementById("prep-close"),
+    prepFileMeta: document.getElementById("prep-file-meta"),
+    prepStage: document.getElementById("prep-stage"),
+    prepCanvas: document.getElementById("prep-canvas"),
+    cropBox: document.getElementById("crop-box"),
+    suggestBox: document.getElementById("suggest-box"),
+    suggestNotes: document.getElementById("suggest-notes"),
+    prepRotateLeft: document.getElementById("prep-rotate-left"),
+    prepRotateRight: document.getElementById("prep-rotate-right"),
+    prepResetCrop: document.getElementById("prep-reset-crop"),
+    prepSuggest: document.getElementById("prep-suggest"),
+    prepApproveSuggest: document.getElementById("prep-approve-suggest"),
+    prepAdjustSuggest: document.getElementById("prep-adjust-suggest"),
+    prepRejectSuggest: document.getElementById("prep-reject-suggest"),
+    prepApply: document.getElementById("prep-apply"),
+    prepHint: document.getElementById("prep-hint")
   };
   var persistTimer = null;
+  var prepSession = null;
   var restoring = false;
 
   function lg(level, event, detail, extra) {
@@ -177,7 +197,10 @@
       photos: state.photos.map(function (p) {
         return {
           id: p.id, name: p.name, shotId: p.shotId, caption: p.caption,
-          size: p.size, workSize: p.workSize, width: p.width, height: p.height
+          size: p.size, workSize: p.workSize, width: p.width, height: p.height,
+          origWidth: p.origWidth, origHeight: p.origHeight, mime: p.mime, typeLabel: p.typeLabel,
+          excluded: !!p.excluded, rotation: p.rotation || 0, crop: p.crop || null,
+          prepApplied: !!p.prepApplied, decodeError: p.decodeError || ""
         };
       }),
       results: state.results.map(function (r) {
@@ -234,7 +257,7 @@
 
   function coveredShotIds() {
     var set = {};
-    state.photos.forEach(function (p) { if (p.shotId) set[p.shotId] = true; });
+    state.photos.forEach(function (p) { if (p.shotId && !p.excluded && !p.decodeError) set[p.shotId] = true; });
     acceptedResults().forEach(function (r) { if (r.shotId) set[r.shotId] = true; });
     return set;
   }
@@ -249,12 +272,25 @@
     return list.length ? list[0] : null;
   }
 
+  function includedPhotos() {
+    return state.photos.filter(function (p) { return !p.excluded && !p.decodeError && p.file; });
+  }
+
   function canEnterAnalyze() {
-    return state.consent && state.photos.length > 0;
+    return state.consent && includedPhotos().length > 0;
+  }
+
+  function photoById(id) {
+    for (var i = 0; i < state.photos.length; i++) if (state.photos[i].id === id) return state.photos[i];
+    return null;
   }
 
   function originalFiles() {
-    return state.photos.slice(0, MAX_REFS).map(function (p) { return p.file; }).filter(Boolean);
+    return includedPhotos().slice(0, MAX_REFS).map(function (p) { return p.file; }).filter(Boolean);
+  }
+
+  function sourceFile(photo) {
+    return (photo && (photo.decodeFile || photo.originalFile || photo.file)) || null;
   }
 
   function showToast(message) {
@@ -440,52 +476,127 @@
     persistState();
   }
 
+  function setIntakeNote(msg) {
+    if (!els.intakeNote) return;
+    if (!msg) { els.intakeNote.hidden = true; els.intakeNote.textContent = ""; return; }
+    els.intakeNote.hidden = false;
+    els.intakeNote.textContent = msg;
+  }
+
   function addFiles(fileList) {
     if (!fileList || !fileList.length) return Promise.resolve();
-    var added = [];
-    Array.prototype.forEach.call(fileList, function (file) {
-      if (!file.type || file.type.indexOf("image/") !== 0) return;
-      var url = URL.createObjectURL(file);
-      var photo = {
-        id: nextId("photo"),
-        name: file.name || "photo.png",
-        url: url,
-        file: file,
-        originalFile: file,
-        shotId: "",
-        caption: "",
-        size: file.size,
-        workSize: file.size
-      };
-      state.photos.push(photo);
-      added.push(photo);
-    });
-    if (!added.length) {
-      showToast("Those files were not recognized as images.");
-      return Promise.resolve();
-    }
-    render();
+    var list = Array.prototype.slice.call(fileList);
+    var messages = [];
     var dim = (window.CRSUtil && CRSUtil.MAX_DIM) || 1024;
     var quality = (window.CRSUtil && CRSUtil.JPEG_QUALITY) || 0.85;
-    return Promise.all(added.map(function (photo) {
-      var before = photo.file && photo.file.size || 0;
-      lg("info", "upload", photo.name + " received, " + before + " bytes. Downscaling to " + dim + "px JPEG " + quality + "…");
-      if (!window.CRSUtil || !CRSUtil.downscale) return Promise.resolve();
-      return CRSUtil.downscale(photo.file, { maxDim: dim, quality: quality }).then(function (out) {
-        var base = photo.name.replace(/\.[^.]+$/, "") + ".jpg";
-        var work = new File([out.blob], base, { type: "image/jpeg" });
-        photo.originalFile = photo.file;
-        photo.file = work;
-        photo.workSize = out.afterBytes;
-        photo.width = out.width;
-        photo.height = out.height;
-        if (photo.url) URL.revokeObjectURL(photo.url);
-        photo.url = URL.createObjectURL(work);
-        lg("info", "upload", photo.name + " " + out.beforeBytes + " bytes → " + out.afterBytes + " bytes (" + out.width + "×" + out.height + ", " + out.ms + " ms, " + out.from + ")");
-      }).catch(function (err) {
-        lg("error", "upload", "Downscale failed for " + photo.name + "; keeping the original in memory. " + (err && err.message || err));
+    setIntakeNote("");
+
+    function ingestOne(file) {
+      var name = file.name || "photo";
+      return (window.CRSUtil && CRSUtil.readHeader ? CRSUtil.readHeader(file, 24) : Promise.resolve(new Uint8Array(0))).then(function (header) {
+        var sniff = (window.CRSUtil && CRSUtil.sniffImageType) ? CRSUtil.sniffImageType(file, header) : { mime: file.type || "", label: file.type || "Unknown", accepted: !!(file.type && file.type.indexOf("image/") === 0), heic: false };
+        lg("info", "intake", name + " type=" + sniff.label + " (" + (sniff.mime || "unknown") + "), " + ((window.CRSUtil && CRSUtil.formatMb) ? CRSUtil.formatMb(file.size) : file.size + " bytes") + ".");
+        if (!sniff.accepted) {
+          var msg = name + " is " + (sniff.label || "an unsupported type") + ". This app accepts JPEG, PNG, and WebP. Convert the file and upload it again.";
+          messages.push(msg);
+          lg("warn", "intake", msg);
+          return null;
+        }
+
+        var photo = {
+          id: nextId("photo"),
+          name: name,
+          url: "",
+          file: null,
+          originalFile: file,
+          decodeFile: null,
+          shotId: "",
+          caption: "",
+          size: file.size,
+          workSize: file.size,
+          mime: sniff.mime,
+          typeLabel: sniff.label,
+          excluded: false,
+          rotation: 0,
+          crop: { x: 0.05, y: 0.05, w: 0.9, h: 0.9 },
+          prepApplied: false,
+          decodeError: "",
+          suggest: null
+        };
+
+        var ready = Promise.resolve(file);
+        if (sniff.heic) {
+          lg("info", "intake", name + " is HEIC. Trying to decode it in this browser…");
+          ready = (window.CRSUtil && CRSUtil.decodeToBitmap ? CRSUtil.decodeToBitmap(file).then(function (bmp) {
+            var ok = bmp && bmp.width;
+            if (bmp && bmp.close) bmp.close();
+            if (!ok) throw new Error("native HEIC decode failed");
+            lg("info", "intake", name + " decoded natively.");
+            return file;
+          }).catch(function () {
+            if (!window.CRSUtil || !CRSUtil.decodeHeic) throw new Error("no HEIC converter");
+            lg("info", "intake", name + " native decode failed; loading a HEIC converter…");
+            return CRSUtil.decodeHeic(file).then(function (decoded) {
+              photo.decodeFile = decoded;
+              lg("info", "intake", name + " converted from HEIC to JPEG (" + decoded.size + " bytes). The original HEIC is kept untouched.");
+              return decoded;
+            });
+          }) : Promise.reject(new Error("no decoder")));
+        }
+
+        return ready.then(function (source) {
+          var src = source;
+          return (window.CRSUtil && CRSUtil.nativeDimensions ? CRSUtil.nativeDimensions(src) : Promise.resolve({})).then(function (dims) {
+            photo.origWidth = dims.width || 0;
+            photo.origHeight = dims.height || 0;
+            lg("info", "intake", name + " pixels " + (photo.origWidth || "?") + "×" + (photo.origHeight || "?") + ", " + ((window.CRSUtil && CRSUtil.formatMb) ? CRSUtil.formatMb(file.size) : file.size + " B") + " " + sniff.label + ".");
+            if (!window.CRSUtil || !CRSUtil.downscale) {
+              photo.file = src;
+              photo.url = URL.createObjectURL(src);
+              photo.width = photo.origWidth;
+              photo.height = photo.origHeight;
+              state.photos.push(photo);
+              return photo;
+            }
+            return CRSUtil.downscale(src, { maxDim: dim, quality: quality }).then(function (out) {
+              var base = name.replace(/\.[^.]+$/, "") + ".jpg";
+              var work = new File([out.blob], base, { type: "image/jpeg" });
+              photo.file = work;
+              photo.workSize = out.afterBytes;
+              photo.width = out.width;
+              photo.height = out.height;
+              photo.url = URL.createObjectURL(work);
+              lg("info", "upload", name + " " + out.beforeBytes + " bytes → " + out.afterBytes + " bytes (" + out.width + "×" + out.height + ", " + out.ms + " ms, " + out.from + "). Original kept untouched.");
+              state.photos.push(photo);
+              return photo;
+            });
+          });
+        }).catch(function (err) {
+          var why = err && err.message || String(err);
+          if (sniff.heic) {
+            photo.decodeError = "This HEIC file could not be decoded in this browser. Convert it to JPEG, PNG, or WebP and upload it again.";
+            photo.file = null;
+            photo.url = "";
+            state.photos.push(photo);
+            messages.push(name + ": " + photo.decodeError);
+            lg("error", "intake", name + " HEIC decode failed: " + why);
+            return photo;
+          }
+          messages.push(name + " could not be read (" + why + ").");
+          lg("error", "intake", name + " failed: " + why);
+          return null;
+        });
       });
-    })).then(function () {
+    }
+
+    return Promise.all(list.map(ingestOne)).then(function () {
+      if (messages.length) {
+        setIntakeNote(messages.join(" "));
+        showToast(messages[0]);
+      } else {
+        setIntakeNote("");
+      }
+      if (!state.photos.length) showToast("Those files were not recognized as supported images.");
       render();
       persistState();
     });
@@ -503,6 +614,15 @@
     render();
     persistState();
     if (state.photos.length === 0 && state.stage > 1) setStage(1);
+  }
+
+  function toggleExclude(id, excluded) {
+    var photo = photoById(id);
+    if (!photo) return;
+    photo.excluded = excluded !== undefined ? !!excluded : !photo.excluded;
+    lg("info", "prep", photo.name + (photo.excluded ? " excluded from Analyze and Generate." : " included again."));
+    render();
+    persistState();
   }
 
   function clearPhotos() {
@@ -628,7 +748,8 @@
     if (Array.isArray(photos)) {
       photos.forEach(function (item, i) {
         var idx = typeof item.index === "number" ? item.index : i;
-        var photo = state.photos[idx];
+        var list = includedPhotos();
+        var photo = list[idx];
         if (!photo) return;
         var shotId = normalizeShotId(item.shot_id || item.shotId || item.angle);
         if (shotId) photo.shotId = shotId;
@@ -641,7 +762,8 @@
       covered.forEach(function (id) {
         var shotId = normalizeShotId(id);
         var already = state.photos.some(function (p) { return p.shotId === shotId; });
-        if (shotId && !already && state.photos[0] && !state.photos[0].shotId) state.photos[0].shotId = shotId;
+        var firstInc = includedPhotos()[0];
+        if (shotId && !already && firstInc && !firstInc.shotId) firstInc.shotId = shotId;
       });
     }
     var nextIds = parsed.next_needed_shot_ids || parsed.next_needed || [];
@@ -717,8 +839,9 @@
     var t0 = Date.now();
     var ctrl = new AbortController();
     var timer = setTimeout(function () { ctrl.abort(); }, 90000);
-    lg("info", "analyze", "Starting analysis with " + ANALYZE_MODEL + " on " + state.photos.length + " photo(s).");
-    Promise.all(state.photos.map(function (p) { return fileToDataUrl(p.file || p.blob, 1024); }))
+    var analyzeList = includedPhotos();
+    lg("info", "analyze", "Starting analysis with " + ANALYZE_MODEL + " on " + analyzeList.length + " prepped photo(s). Originals are not sent.");
+    Promise.all(analyzeList.map(function (p) { return fileToDataUrl(p.file || p.blob, 1024); }))
       .then(function (urls) {
         var body = buildAnalyzeBody(urls);
         var bytes = 0;
@@ -756,7 +879,7 @@
         state.analyzeError = "";
         els.analyzeNote.className = "banner";
         els.analyzeNote.textContent = "Analysis from " + ANALYZE_MODEL + ". Review the tags and correct anything that’s off.";
-        addLog("Analyzed", "Tagged " + state.photos.length + " photo(s) with " + ANALYZE_MODEL + ".");
+        addLog("Analyzed", "Tagged " + includedPhotos().length + " photo(s) with " + ANALYZE_MODEL + ".");
         lg("info", "analyze", "Parsed OK. Identity: " + (state.identity || "(none)") + ". Next: " + ((nextNeededShot() || {}).label || "none"));
         var next = nextNeededShot();
         if (next) state.genShotId = next.id;
@@ -1072,32 +1195,56 @@
   function renderStageNavHints() {
     var ready = canEnterAnalyze();
     els.toAnalyze.disabled = !ready;
-    if (!state.consent && state.photos.length === 0) els.stage1Hint.textContent = "Check consent and add at least one photo to continue.";
+    var included = includedPhotos().length;
+    var total = state.photos.length;
+    if (!state.consent && total === 0) els.stage1Hint.textContent = "Check consent and add at least one photo to continue.";
     else if (!state.consent) els.stage1Hint.textContent = "Confirm consent before continuing.";
-    else if (state.photos.length === 0) els.stage1Hint.textContent = "Add at least one photo to continue.";
-    else els.stage1Hint.textContent = "Ready for analysis.";
+    else if (included === 0) els.stage1Hint.textContent = "Add or include at least one readable photo to continue.";
+    else if (included > MAX_REFS) els.stage1Hint.textContent = included + " photos included. Analysis can use all of them; generation will send the first " + MAX_REFS + " as refs. Ready when you are.";
+    else els.stage1Hint.textContent = "Ready for analysis. " + included + " included photo(s) will be sent as prepped copies; originals stay in the browser.";
   }
 
   function renderPhotos() {
     var n = state.photos.length;
-    els.photoCount.textContent = n === 0 ? "No photos yet." : (n + (n === 1 ? " photo" : " photos") + " in this browser tab.");
+    var inc = includedPhotos().length;
+    var fmt = window.CRSUtil && CRSUtil.formatMb ? CRSUtil.formatMb : function (b) { return b + " B"; };
+    els.photoCount.textContent = n === 0 ? "No photos yet." : (n + (n === 1 ? " photo" : " photos") + " in this browser tab · " + inc + " included for Analyze / Generate.");
     els.clearPhotos.hidden = n === 0;
     els.photoGrid.innerHTML = state.photos.map(function (p) {
       var shot = shotById(p.shotId);
-      return '<li class="photo-card"><div class="thumb"><img alt="" src="' + p.url + '">' +
+      var dims = (p.origWidth && p.origHeight) ? (p.origWidth + " × " + p.origHeight + " px") : (p.width && p.height ? p.width + " × " + p.height + " px" : "Dimensions pending");
+      var status = p.decodeError ? "Could not decode" : (p.excluded ? "Excluded" : (p.prepApplied ? "Prepped copy ready" : "Original (working copy)"));
+      var statusCls = p.decodeError ? "is-error" : (p.excluded ? "is-excluded" : "");
+      var cardCls = "photo-card" + (p.excluded ? " is-excluded" : "") + (p.decodeError ? " is-error" : "");
+      var thumb = p.url ? '<img alt="" src="' + p.url + '">' : '<span class="cap">No preview</span>';
+      return '<li class="' + cardCls + '" data-photo-id="' + p.id + '"><div class="thumb">' + thumb +
         (shot ? '<span class="cap">' + escapeHtml(shot.label) + "</span>" : "") +
-        "</div><div class=\"meta\"><div class=\"name\" title=\"" + escapeHtml(p.name) + '">' + escapeHtml(p.name) +
-        "</div><button type=\"button\" class=\"btn btn-ghost\" data-remove=\"" + p.id + '">Remove</button></div></li>';
+        '</div><div class="meta"><div class="name" title="' + escapeHtml(p.name) + '">' + escapeHtml(p.name) + "</div>" +
+        '<div class="file-facts">' +
+        "<div>Type: " + escapeHtml(p.typeLabel || p.mime || "Unknown") + "</div>" +
+        "<div>Size: " + escapeHtml(fmt(p.size)) + "</div>" +
+        "<div>Pixels: " + escapeHtml(dims) + "</div>" +
+        (p.workSize && p.file ? "<div>Working copy: " + escapeHtml(fmt(p.workSize)) + (p.width && p.height ? " · " + p.width + " × " + p.height + " px" : "") + "</div>" : "") +
+        "</div>" +
+        '<span class="prep-status ' + statusCls + '">' + escapeHtml(status) + "</span>" +
+        (p.decodeError ? '<p class="hint warn-text">' + escapeHtml(p.decodeError) + "</p>" : "") +
+        '<div class="card-actions">' +
+        (p.decodeError ? "" : '<button type="button" class="btn btn-secondary" data-prep="' + p.id + '">Prep…</button>') +
+        (p.decodeError ? "" : '<button type="button" class="btn btn-ghost" data-exclude="' + p.id + '">' + (p.excluded ? "Include" : "Exclude") + "</button>") +
+        '<button type="button" class="btn btn-ghost" data-remove="' + p.id + '">Remove</button>' +
+        "</div></div></li>";
     }).join("");
   }
 
   function renderTags() {
     if (!state.photos.length) els.tagList.innerHTML = '<li class="muted">No photos to tag.</li>';
     else {
-      els.tagList.innerHTML = state.photos.map(function (p) {
+      var taggable = includedPhotos();
+      if (!taggable.length) els.tagList.innerHTML = '<li class="muted">No included photos to tag. Go back to Prep and include at least one.</li>';
+      else els.tagList.innerHTML = taggable.map(function (p) {
         return '<li class="tag-card"><div class="thumb"><img alt="" src="' + p.url + '"></div><div class="body">' +
           '<div class="file-name">' + escapeHtml(p.name) + "</div>" +
-          "<label>Angle / framing<select data-tag=\"" + p.id + "\">" + shotOptions(p.shotId, true) + "</select></label>" +
+          '<label>Angle / framing<select data-tag="' + p.id + '">' + shotOptions(p.shotId, true) + '</select></label>' +
           (p.caption ? '<p class="muted small">' + escapeHtml(p.caption) + "</p>" : "") +
           "</div></li>";
       }).join("");
@@ -1155,7 +1302,7 @@
     if (!shotById(state.genShotId)) state.genShotId = next ? next.id : SHOTS[0].id;
     els.genShot.innerHTML = shotOptions(state.genShotId, false);
     els.genShot.value = state.genShotId;
-    if (next) els.genNextHint.textContent = "Suggested next: " + next.label + ". Face-lock uses the original uploads, never earlier outputs. Max " + MAX_REFS + " refs.";
+    if (next) els.genNextHint.textContent = "Suggested next: " + next.label + ". Face-lock uses the prepped uploads, never earlier outputs. Max " + MAX_REFS + " refs (Pollinations lists 10 for Klein; BFL lists 4).";
     else els.genNextHint.textContent = "Seed set is covered. Extra accepted views still count toward the five-image goal.";
     els.providerRow.innerHTML = PROVIDERS.map(function (p) {
       var selected = p.id === state.providerId;
@@ -1351,11 +1498,12 @@
       var jobs = [];
       state.photos.forEach(function (p, i) {
         var shot = shotById(p.shotId);
-        var base = "originals/" + String(i + 1).padStart(2, "0") + "_" + slug(shot ? shot.id : p.name);
-        var ext = extFromName(p.name, "png");
-        if (p.file) jobs.push(p.file.arrayBuffer().then(function (buf) { zip.file(base + "." + ext, buf); }));
-        else if (p.url) jobs.push(fetch(p.url).then(function (r) { return r.arrayBuffer(); }).then(function (buf) { zip.file(base + "." + ext, buf); }));
-        zip.file(base + ".txt", captionFor(p, shot, true) + "\n");
+        var stem = String(i + 1).padStart(2, "0") + "_" + slug(shot ? shot.id : p.name);
+        var orig = p.originalFile || p.file;
+        var origExt = extFromName((orig && orig.name) || p.name, "jpg");
+        if (orig) jobs.push(orig.arrayBuffer().then(function (buf) { zip.file("originals/" + stem + "." + origExt, buf); }));
+        if (p.file && p.prepApplied) jobs.push(p.file.arrayBuffer().then(function (buf) { zip.file("prepped/" + stem + ".jpg", buf); }));
+        zip.file("originals/" + stem + ".txt", captionFor(p, shot, true) + "\n");
       });
       accepted.forEach(function (r, i) {
         var shot = shotById(r.shotId);
@@ -1394,7 +1542,299 @@
     });
   }
 
+
+  // --- Prep editor (crop / rotate / AI suggest). Original files stay untouched. ---
+  function defaultCrop() { return { x: 0.05, y: 0.05, w: 0.9, h: 0.9 }; }
+
+  function clampCrop(c) {
+    var crop = { x: Math.max(0, Math.min(1, c.x)), y: Math.max(0, Math.min(1, c.y)), w: Math.max(0.05, c.w), h: Math.max(0.05, c.h) };
+    if (crop.x + crop.w > 1) crop.w = 1 - crop.x;
+    if (crop.y + crop.h > 1) crop.h = 1 - crop.y;
+    if (crop.w < 0.05) { crop.x = Math.max(0, 1 - 0.05); crop.w = 1 - crop.x; }
+    if (crop.h < 0.05) { crop.y = Math.max(0, 1 - 0.05); crop.h = 1 - crop.y; }
+    return crop;
+  }
+
+  function placeBox(el, crop) {
+    if (!el) return;
+    if (!crop) { el.hidden = true; return; }
+    el.hidden = false;
+    el.style.left = (crop.x * 100) + "%";
+    el.style.top = (crop.y * 100) + "%";
+    el.style.width = (crop.w * 100) + "%";
+    el.style.height = (crop.h * 100) + "%";
+  }
+
+  function paintPrepCanvas(photo, rotation) {
+    var src = sourceFile(photo);
+    if (!src || !els.prepCanvas) return Promise.reject(new Error("no source"));
+    return CRSUtil.decodeToBitmap(src).then(function (bmp) {
+      var sw = bmp.width, sh = bmp.height;
+      var rot = CRSUtil.rotatedSize(sw, sh, rotation);
+      var canvas = els.prepCanvas;
+      canvas.width = rot.width;
+      canvas.height = rot.height;
+      var ctx = canvas.getContext("2d");
+      ctx.save();
+      var r = ((rotation % 360) + 360) % 360;
+      if (r === 90) { ctx.translate(sh, 0); ctx.rotate(Math.PI / 2); }
+      else if (r === 180) { ctx.translate(sw, sh); ctx.rotate(Math.PI); }
+      else if (r === 270) { ctx.translate(0, sw); ctx.rotate(-Math.PI / 2); }
+      ctx.drawImage(bmp._img || bmp, 0, 0, sw, sh);
+      ctx.restore();
+      if (bmp.close) bmp.close();
+      return { width: rot.width, height: rot.height };
+    });
+  }
+
+  function updatePrepChrome() {
+    if (!prepSession) return;
+    var photo = photoById(prepSession.photoId);
+    var fmt = window.CRSUtil && CRSUtil.formatMb ? CRSUtil.formatMb : function (b) { return b + " B"; };
+    if (els.prepTitle) els.prepTitle.textContent = "Prep “" + (photo && photo.name || "photo") + "”";
+    if (els.prepFileMeta && photo) {
+      els.prepFileMeta.textContent = (photo.typeLabel || "Image") + " · " + fmt(photo.size) + " · " +
+        (photo.origWidth || "?") + " × " + (photo.origHeight || "?") + " px · rotation " + prepSession.rotation + "°" +
+        (photo.prepApplied ? " · a prepped copy is already saved" : " · original is untouched");
+    }
+    placeBox(els.cropBox, prepSession.crop);
+    var sug = prepSession.suggest;
+    placeBox(els.suggestBox, sug && sug.status === "shown" ? sug.crop : null);
+    var showSug = !!(sug && sug.status === "shown");
+    if (els.prepApproveSuggest) els.prepApproveSuggest.hidden = !showSug;
+    if (els.prepAdjustSuggest) els.prepAdjustSuggest.hidden = !showSug;
+    if (els.prepRejectSuggest) els.prepRejectSuggest.hidden = !showSug;
+    if (els.suggestNotes) {
+      if (showSug && sug.notes) {
+        els.suggestNotes.hidden = false;
+        var n = sug.notes;
+        var lines = [];
+        if (n.summary) lines.push(n.summary);
+        if (n.otherPeople) lines.push("Other people may be in the frame.");
+        if (n.sunglassesHidingEyes) lines.push("Sunglasses may be hiding the eyes.");
+        if (n.props) lines.push("Props: " + n.props);
+        if (n.blur) lines.push("Blur: " + n.blur);
+        els.suggestNotes.textContent = lines.join(" ");
+        els.suggestNotes.className = "suggest-notes" + ((n.otherPeople || n.sunglassesHidingEyes || n.blur) ? " is-warn" : "");
+      } else { els.suggestNotes.hidden = true; els.suggestNotes.textContent = ""; }
+    }
+  }
+
+  function openPrep(id) {
+    var photo = photoById(id);
+    if (!photo || photo.decodeError) { showToast("This photo cannot be prepped."); return Promise.resolve(); }
+    prepSession = {
+      photoId: photo.id,
+      rotation: photo.rotation || 0,
+      crop: clampCrop(photo.crop || defaultCrop()),
+      suggest: photo.suggest && photo.suggest.status === "shown" ? photo.suggest : null,
+      drag: null
+    };
+    if (els.prepHint) els.prepHint.textContent = "Drag the box to select the person or area. AI suggestions stay as an overlay until you approve, adjust, or reject them.";
+    lg("info", "prep", "Opened prep editor for " + photo.name + ".");
+    return paintPrepCanvas(photo, prepSession.rotation).then(function () {
+      updatePrepChrome();
+      if (els.prepDialog) {
+        if (els.prepDialog.showModal) els.prepDialog.showModal();
+        else els.prepDialog.setAttribute("open", "");
+      }
+    }).catch(function (err) {
+      lg("error", "prep", "Could not open prep for " + photo.name + ": " + (err && err.message || err));
+      showToast("Could not open the prep editor for that photo.");
+    });
+  }
+
+  function closePrep() {
+    if (els.prepDialog) {
+      if (els.prepDialog.open && els.prepDialog.close) els.prepDialog.close();
+      else els.prepDialog.removeAttribute("open");
+    }
+    prepSession = null;
+  }
+
+  function rotatePrep(dir) {
+    if (!prepSession) return;
+    prepSession.rotation = ((prepSession.rotation + (dir < 0 ? -90 : 90)) % 360 + 360) % 360;
+    var photo = photoById(prepSession.photoId);
+    lg("info", "prep", "Rotated " + (photo && photo.name || "photo") + " to " + prepSession.rotation + "° (not applied until you click Apply prep).");
+    paintPrepCanvas(photo, prepSession.rotation).then(updatePrepChrome);
+  }
+
+  function applyPrep(fromSuggest) {
+    if (!prepSession) return Promise.resolve();
+    var photo = photoById(prepSession.photoId);
+    if (!photo) return Promise.resolve();
+    var src = sourceFile(photo);
+    var crop = clampCrop(prepSession.crop);
+    var rotation = prepSession.rotation;
+    if (els.prepApply) els.prepApply.disabled = true;
+    lg("info", "prep", "Applying prep to " + photo.name + ": rotation " + rotation + "°, crop " + JSON.stringify(crop) + (fromSuggest ? " (approved suggestion)" : "") + ". Original stays untouched.");
+    return CRSUtil.applyTransform(src, { rotation: rotation, crop: crop }).then(function (out) {
+      var base = photo.name.replace(/\.[^.]+$/, "") + "-prep.jpg";
+      var work = new File([out.blob], base, { type: "image/jpeg" });
+      if (photo.url) URL.revokeObjectURL(photo.url);
+      photo.file = work;
+      photo.workSize = out.blob.size;
+      photo.width = out.width;
+      photo.height = out.height;
+      photo.rotation = rotation;
+      photo.crop = crop;
+      photo.prepApplied = true;
+      photo.url = URL.createObjectURL(work);
+      lg("info", "prep", photo.name + " prepped to " + out.width + "×" + out.height + " (" + CRSUtil.formatMb(out.blob.size) + ").");
+      showToast("Prepped copy saved. The original file is unchanged.");
+      closePrep();
+      render();
+      persistState();
+    }).catch(function (err) {
+      lg("error", "prep", "Apply failed for " + photo.name + ": " + (err && err.message || err));
+      showToast("Could not apply the prep. The original is unchanged.");
+    }).then(function () {
+      if (els.prepApply) els.prepApply.disabled = false;
+    });
+  }
+
+  function normalizeSuggestCrop(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    var x = raw.x, y = raw.y, w = raw.w != null ? raw.w : raw.width, h = raw.h != null ? raw.h : raw.height;
+    x = Number(x); y = Number(y); w = Number(w); h = Number(h);
+    if (!(isFinite(x) && isFinite(y) && isFinite(w) && isFinite(h))) return null;
+    if (x > 1 || y > 1 || w > 1 || h > 1) { x /= 100; y /= 100; w /= 100; h /= 100; }
+    return clampCrop({ x: x, y: y, w: w, h: h });
+  }
+
+  function suggestPrep() {
+    if (!prepSession) return;
+    var photo = photoById(prepSession.photoId);
+    if (!requireKey()) return;
+    if (!els.prepCanvas) return;
+    var key = currentKey();
+    var dataUrl = els.prepCanvas.toDataURL("image/jpeg", 0.85);
+    var prompt = "You are helping crop a character-reference photo. Return ONLY JSON with this shape:\n" +
+      '{"crop":{"x":0,"y":0,"w":1,"h":1},"notes":{"otherPeople":false,"sunglassesHidingEyes":false,"props":"","blur":"","summary":""}}\n' +
+      "crop is a box in normalized 0-1 coordinates of the image as shown (already rotated), tight around the main person, excluding other people and large props when possible. " +
+      "Set otherPeople, sunglassesHidingEyes, props, blur, and a short summary of anything the user should review. Do not invent a crop that cuts off the face.";
+    var body = {
+      model: ANALYZE_MODEL,
+      temperature: 0.2,
+      messages: [{
+        role: "user",
+        content: [
+          { type: "text", text: prompt },
+          { type: "image_url", image_url: { url: dataUrl } }
+        ]
+      }]
+    };
+    if (els.prepSuggest) { els.prepSuggest.disabled = true; els.prepSuggest.classList.add("spin"); }
+    if (els.prepHint) els.prepHint.textContent = "Asking the vision model for a suggested crop…";
+    var t0 = Date.now();
+    var bytes = 0;
+    try { bytes = JSON.stringify(body).length; } catch (e) { bytes = 0; }
+    lg("info", "prep-suggest", "Requesting a crop suggestion for " + photo.name + " via " + ANALYZE_MODEL + ", body " + bytes + " bytes.");
+    postJson(CHAT_PATH, body, key).then(function (res) {
+      var content = res.json && res.json.choices && res.json.choices[0] && res.json.choices[0].message
+        ? res.json.choices[0].message.content
+        : (res.json && res.json.content) || res.text;
+      if (typeof content !== "string" && content) content = JSON.stringify(content);
+      var excerpt = (typeof content === "string" ? content : (res.text || "")).slice(0, 400);
+      lg(res.ok ? "info" : "error", "prep-suggest", "HTTP " + res.status + " in " + (Date.now() - t0) + " ms. Excerpt: " + excerpt, { status: res.status, ms: Date.now() - t0 });
+      if (!res.ok) throw new Error(parseApiError(res.status, res.text, res.json));
+      var parsed = parseModelJson(content);
+      var crop = normalizeSuggestCrop(parsed && parsed.crop);
+      if (!crop) throw new Error("The model did not return a usable crop box.");
+      var notes = (parsed && parsed.notes) || {};
+      prepSession.suggest = { crop: crop, notes: notes, status: "shown" };
+      photo.suggest = prepSession.suggest;
+      lg("info", "prep-suggest", "Suggestion ready for " + photo.name + ": crop " + JSON.stringify(crop) + ". Not applied until approved.");
+      if (els.prepHint) els.prepHint.textContent = "Suggestion drawn as a dashed overlay. Approve, adjust, or reject it — nothing is applied yet.";
+      updatePrepChrome();
+    }).catch(function (err) {
+      lg("error", "prep-suggest", "Suggestion failed: " + (err && err.message || err));
+      showToast(err && err.message || "Could not get a crop suggestion.");
+      if (els.prepHint) els.prepHint.textContent = "Suggestion failed. You can still crop by hand.";
+    }).then(function () {
+      if (els.prepSuggest) { els.prepSuggest.disabled = false; els.prepSuggest.classList.remove("spin"); }
+    });
+  }
+
+  function approveSuggest() {
+    if (!prepSession || !prepSession.suggest) return;
+    prepSession.crop = clampCrop(prepSession.suggest.crop);
+    prepSession.suggest.status = "approved";
+    var photo = photoById(prepSession.photoId);
+    if (photo) photo.suggest = prepSession.suggest;
+    lg("info", "prep-suggest", "Approved suggested crop for " + (photo && photo.name || "photo") + ". Applying the prepped copy.");
+    updatePrepChrome();
+    return applyPrep(true);
+  }
+
+  function adjustSuggest() {
+    if (!prepSession || !prepSession.suggest) return;
+    prepSession.crop = clampCrop(prepSession.suggest.crop);
+    prepSession.suggest.status = "adjusted";
+    var photo = photoById(prepSession.photoId);
+    if (photo) photo.suggest = prepSession.suggest;
+    lg("info", "prep-suggest", "Adopted suggested crop for " + (photo && photo.name || "photo") + " as the editable box. Not baked until Apply prep.");
+    if (els.prepHint) els.prepHint.textContent = "The suggestion is now the editable box. Adjust it, then click Apply prep.";
+    updatePrepChrome();
+  }
+
+  function rejectSuggest() {
+    if (!prepSession || !prepSession.suggest) return;
+    prepSession.suggest.status = "rejected";
+    var photo = photoById(prepSession.photoId);
+    if (photo) photo.suggest = prepSession.suggest;
+    lg("info", "prep-suggest", "Rejected suggested crop for " + (photo && photo.name || "photo") + ". Original and current box unchanged.");
+    if (els.prepHint) els.prepHint.textContent = "Suggestion rejected. Your existing crop box is unchanged.";
+    updatePrepChrome();
+  }
+
+  function onCropPointerDown(e) {
+    if (!prepSession || !els.prepStage) return;
+    var handle = e.target && e.target.getAttribute && e.target.getAttribute("data-handle");
+    var onBox = e.target === els.cropBox || (e.target && e.target.closest && e.target.closest("#crop-box"));
+    if (!handle && !onBox) return;
+    e.preventDefault();
+    var rect = els.prepStage.getBoundingClientRect();
+    prepSession.drag = {
+      handle: handle || "move",
+      startX: e.clientX,
+      startY: e.clientY,
+      start: { x: prepSession.crop.x, y: prepSession.crop.y, w: prepSession.crop.w, h: prepSession.crop.h },
+      rw: rect.width,
+      rh: rect.height
+    };
+    if (els.cropBox.setPointerCapture && e.pointerId != null) {
+      try { els.cropBox.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    }
+  }
+
+  function onCropPointerMove(e) {
+    if (!prepSession || !prepSession.drag) return;
+    var d = prepSession.drag;
+    var dx = (e.clientX - d.startX) / d.rw;
+    var dy = (e.clientY - d.startY) / d.rh;
+    var c = { x: d.start.x, y: d.start.y, w: d.start.w, h: d.start.h };
+    var h = d.handle;
+    if (h === "move") { c.x = d.start.x + dx; c.y = d.start.y + dy; }
+    if (h === "e" || h === "ne" || h === "se") c.w = d.start.w + dx;
+    if (h === "s" || h === "se" || h === "sw") c.h = d.start.h + dy;
+    if (h === "w" || h === "nw" || h === "sw") { c.x = d.start.x + dx; c.w = d.start.w - dx; }
+    if (h === "n" || h === "nw" || h === "ne") { c.y = d.start.y + dy; c.h = d.start.h - dy; }
+    prepSession.crop = clampCrop(c);
+    placeBox(els.cropBox, prepSession.crop);
+  }
+
+  function onCropPointerUp() {
+    if (!prepSession) return;
+    if (prepSession.drag) {
+      prepSession.drag = null;
+      lg("info", "prep", "Crop box set to " + JSON.stringify(prepSession.crop) + " (not applied until you click Apply prep).");
+    }
+  }
+
   // Events
+
   if (els.consent) els.consent.addEventListener("change", function () {
     state.consent = els.consent.checked;
     render();
@@ -1417,6 +1857,27 @@
   });
   if (els.drop) els.drop.addEventListener("drop", function (e) { addFiles(e.dataTransfer && e.dataTransfer.files); });
   if (els.clearPhotos) els.clearPhotos.addEventListener("click", clearPhotos);
+  if (els.prepClose) els.prepClose.addEventListener("click", closePrep);
+  if (els.prepDialog) els.prepDialog.addEventListener("cancel", function (e) { e.preventDefault(); closePrep(); });
+  if (els.prepRotateLeft) els.prepRotateLeft.addEventListener("click", function () { rotatePrep(-1); });
+  if (els.prepRotateRight) els.prepRotateRight.addEventListener("click", function () { rotatePrep(1); });
+  if (els.prepResetCrop) els.prepResetCrop.addEventListener("click", function () {
+    if (!prepSession) return;
+    prepSession.crop = defaultCrop();
+    lg("info", "prep", "Crop box reset to a 90% inset. Not applied until you click Apply prep.");
+    updatePrepChrome();
+  });
+  if (els.prepSuggest) els.prepSuggest.addEventListener("click", suggestPrep);
+  if (els.prepApproveSuggest) els.prepApproveSuggest.addEventListener("click", approveSuggest);
+  if (els.prepAdjustSuggest) els.prepAdjustSuggest.addEventListener("click", adjustSuggest);
+  if (els.prepRejectSuggest) els.prepRejectSuggest.addEventListener("click", rejectSuggest);
+  if (els.prepApply) els.prepApply.addEventListener("click", function () { applyPrep(false); });
+  if (els.cropBox) {
+    els.cropBox.addEventListener("pointerdown", onCropPointerDown);
+  }
+  document.addEventListener("pointermove", onCropPointerMove);
+  document.addEventListener("pointerup", onCropPointerUp);
+  document.addEventListener("pointercancel", onCropPointerUp);
   if (els.toAnalyze) els.toAnalyze.addEventListener("click", function () { setStage(2); });
   if (els.toNormalize) els.toNormalize.addEventListener("click", function () {
     var next = nextNeededShot();
@@ -1470,6 +1931,10 @@
     if (btn && btn.closest(".stages, .panel-foot")) { setStage(Number(btn.getAttribute("data-goto"))); return; }
     var remove = e.target.closest("[data-remove]");
     if (remove) { removePhoto(remove.getAttribute("data-remove")); return; }
+    var prepBtn = e.target.closest("[data-prep]");
+    if (prepBtn) { openPrep(prepBtn.getAttribute("data-prep")); return; }
+    var ex = e.target.closest("[data-exclude]");
+    if (ex) { toggleExclude(ex.getAttribute("data-exclude")); return; }
     var provider = e.target.closest("[data-provider]");
     if (provider) {
       state.providerId = provider.getAttribute("data-provider");
@@ -1547,6 +2012,7 @@
         version: VERSION,
         stage: state.stage,
         photos: state.photos.length,
+        included: includedPhotos().length,
         analyzed: state.analyzed,
         accepted: acceptedResults().length,
         results: state.results.length,
@@ -1554,7 +2020,18 @@
         genShotId: state.genShotId,
         identity: state.identity,
         connected: !!currentKey(),
-        busy: !!(state.busy || state.runningAll)
+        busy: !!(state.busy || state.runningAll),
+        prepOpen: !!(prepSession && prepSession.photoId),
+        photoMeta: state.photos.map(function (p) {
+          return {
+            id: p.id, name: p.name, typeLabel: p.typeLabel, mime: p.mime,
+            size: p.size, origWidth: p.origWidth, origHeight: p.origHeight,
+            width: p.width, height: p.height, excluded: !!p.excluded,
+            prepApplied: !!p.prepApplied, rotation: p.rotation || 0,
+            crop: p.crop || null, decodeError: p.decodeError || "",
+            suggestStatus: p.suggest && p.suggest.status || ""
+          };
+        })
       };
     },
     addTestPhoto: function (dataUrl, name) {
@@ -1562,6 +2039,23 @@
         var file = new File([blob], name || "test.png", { type: blob.type || "image/png" });
         return addFiles([file]);
       });
+    },
+    openPrep: openPrep,
+    closePrep: closePrep,
+    applyPrep: function () { return applyPrep(false); },
+    rotatePrep: rotatePrep,
+    suggestPrep: suggestPrep,
+    approveSuggest: approveSuggest,
+    adjustSuggest: adjustSuggest,
+    rejectSuggest: rejectSuggest,
+    setPrepCrop: function (crop) {
+      if (!prepSession) return null;
+      prepSession.crop = clampCrop(crop);
+      updatePrepChrome();
+      return prepSession.crop;
+    },
+    getPrepSession: function () {
+      return prepSession ? { photoId: prepSession.photoId, rotation: prepSession.rotation, crop: prepSession.crop, suggest: prepSession.suggest } : null;
     }
   };
 
@@ -1598,12 +2092,23 @@
           url: URL.createObjectURL(file),
           file: file,
           originalFile: orig ? (orig instanceof File ? orig : new File([orig], rec.name || "original.jpg", { type: orig.type || "image/jpeg" })) : file,
+          decodeFile: null,
           shotId: rec.shotId || "",
           caption: rec.caption || "",
           size: rec.size || file.size,
           workSize: rec.workSize || file.size,
           width: rec.width,
-          height: rec.height
+          height: rec.height,
+          origWidth: rec.origWidth || rec.width,
+          origHeight: rec.origHeight || rec.height,
+          mime: rec.mime || (file.type || ""),
+          typeLabel: rec.typeLabel || "",
+          excluded: !!rec.excluded,
+          rotation: rec.rotation || 0,
+          crop: rec.crop || { x: 0.05, y: 0.05, w: 0.9, h: 0.9 },
+          prepApplied: !!rec.prepApplied,
+          decodeError: rec.decodeError || "",
+          suggest: rec.suggest || null
         });
       });
       (meta.results || []).forEach(function (rec) {

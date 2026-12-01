@@ -227,6 +227,187 @@
     });
   }
 
+
+  function formatMb(bytes) {
+    var n = Number(bytes) || 0;
+    if (n < 1000) return n + " B";
+    if (n < 1000000) return (n / 1000000).toFixed(3) + " MB";
+    return (n / 1000000).toFixed(2) + " MB";
+  }
+
+  function sniffImageType(file, header) {
+    var name = String((file && file.name) || "").toLowerCase();
+    var mime = String((file && file.type) || "").toLowerCase();
+    var brand = "";
+    if (header && header.length >= 12) {
+      var isJpeg = header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff;
+      var isPng = header[0] === 0x89 && header[1] === 0x50 && header[2] === 0x4e && header[3] === 0x47;
+      var isGif = header[0] === 0x47 && header[1] === 0x49 && header[2] === 0x46;
+      var riff = String.fromCharCode(header[0], header[1], header[2], header[3]) === "RIFF";
+      var webp = riff && String.fromCharCode(header[8], header[9], header[10], header[11]) === "WEBP";
+      if (header.length >= 16) {
+        var box = String.fromCharCode(header[4], header[5], header[6], header[7]);
+        if (box === "ftyp") brand = String.fromCharCode(header[8], header[9], header[10], header[11]).toLowerCase();
+      }
+      if (isJpeg) mime = "image/jpeg";
+      else if (isPng) mime = "image/png";
+      else if (webp) mime = "image/webp";
+      else if (isGif) mime = "image/gif";
+      else if (brand && /^(heic|heif|mif1|msf1|heix|hevc|hevx|heim|heis|avif)$/.test(brand)) {
+        mime = brand === "avif" ? "image/avif" : "image/heic";
+      }
+    }
+    if (!mime) {
+      if (/\.jpe?g$/.test(name)) mime = "image/jpeg";
+      else if (/\.png$/.test(name)) mime = "image/png";
+      else if (/\.webp$/.test(name)) mime = "image/webp";
+      else if (/\.gif$/.test(name)) mime = "image/gif";
+      else if (/\.(heic|heif)$/.test(name)) mime = "image/heic";
+      else if (/\.avif$/.test(name)) mime = "image/avif";
+    }
+    var heic = mime === "image/heic" || mime === "image/heif" || /\.(heic|heif)$/.test(name);
+    var accepted = mime === "image/jpeg" || mime === "image/png" || mime === "image/webp" || heic;
+    var label = heic ? "HEIC" : (mime === "image/jpeg" ? "JPEG" : mime === "image/png" ? "PNG" : mime === "image/webp" ? "WebP" : mime === "image/gif" ? "GIF" : mime === "image/avif" ? "AVIF" : (mime || "Unknown"));
+    return { mime: mime || "", label: label, accepted: accepted, heic: heic, brand: brand };
+  }
+
+  function readHeader(file, n) {
+    n = n || 24;
+    return file.slice(0, n).arrayBuffer().then(function (buf) { return new Uint8Array(buf); });
+  }
+
+  function decodeToBitmap(file) {
+    function viaBitmap() {
+      if (typeof createImageBitmap !== "function") return Promise.reject(new Error("no createImageBitmap"));
+      return createImageBitmap(file, { imageOrientation: "from-image" }).catch(function () { return createImageBitmap(file); });
+    }
+    function viaImage() {
+      return new Promise(function (resolve, reject) {
+        var url = URL.createObjectURL(file);
+        var img = new Image();
+        img.onload = function () {
+          URL.revokeObjectURL(url);
+          resolve({ width: img.naturalWidth, height: img.naturalHeight, _img: img, close: function () {} });
+        };
+        img.onerror = function () {
+          URL.revokeObjectURL(url);
+          reject(new Error("image failed to decode"));
+        };
+        img.src = url;
+      });
+    }
+    return viaBitmap().catch(function () { return viaImage(); });
+  }
+
+  var heicLoader = null;
+  function loadHeic2Any() {
+    if (global.heic2any) return Promise.resolve(global.heic2any);
+    if (heicLoader) return heicLoader;
+    heicLoader = new Promise(function (resolve, reject) {
+      var s = document.createElement("script");
+      s.src = "https://cdn.jsdelivr.net/npm/heic2any@0.0.4/dist/heic2any.min.js";
+      s.async = true;
+      s.onload = function () {
+        if (global.heic2any) resolve(global.heic2any);
+        else reject(new Error("heic2any did not load"));
+      };
+      s.onerror = function () { heicLoader = null; reject(new Error("Could not load the HEIC converter")); };
+      document.head.appendChild(s);
+    });
+    return heicLoader;
+  }
+
+  function decodeHeic(file) {
+    return loadHeic2Any().then(function (fn) {
+      return fn({ blob: file, toType: "image/jpeg", quality: 0.92 });
+    }).then(function (out) {
+      var blob = Array.isArray(out) ? out[0] : out;
+      return new File([blob], (file.name || "photo").replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" });
+    });
+  }
+
+  function rotatedSize(w, h, rotation) {
+    var r = ((rotation % 360) + 360) % 360;
+    if (r === 90 || r === 270) return { width: h, height: w };
+    return { width: w, height: h };
+  }
+
+  function drawRotated(ctx, source, sw, sh, rotation) {
+    var r = ((rotation % 360) + 360) % 360;
+    if (r === 90) { ctx.translate(sh, 0); ctx.rotate(Math.PI / 2); }
+    else if (r === 180) { ctx.translate(sw, sh); ctx.rotate(Math.PI); }
+    else if (r === 270) { ctx.translate(0, sw); ctx.rotate(-Math.PI / 2); }
+    ctx.drawImage(source, 0, 0, sw, sh);
+  }
+
+  function canvasToJpeg(canvas, quality) {
+    quality = quality == null ? JPEG_QUALITY : quality;
+    return new Promise(function (resolve, reject) {
+      if (canvas.toBlob) {
+        canvas.toBlob(function (blob) {
+          if (!blob) return reject(new Error("canvas.toBlob returned empty"));
+          resolve(blob);
+        }, "image/jpeg", quality);
+      } else {
+        try {
+          var url = canvas.toDataURL("image/jpeg", quality);
+          var parts = url.split(",");
+          var bin = atob(parts[1] || "");
+          var arr = new Uint8Array(bin.length);
+          for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+          resolve(new Blob([arr], { type: "image/jpeg" }));
+        } catch (e) { reject(e); }
+      }
+    });
+  }
+
+  function applyTransform(file, opts) {
+    opts = opts || {};
+    var rotation = ((opts.rotation || 0) % 360 + 360) % 360;
+    var crop = opts.crop || null;
+    var maxDim = opts.maxDim || MAX_DIM;
+    var quality = opts.quality == null ? JPEG_QUALITY : opts.quality;
+    return decodeToBitmap(file).then(function (bmp) {
+      var sw = bmp.width, sh = bmp.height;
+      var rot = rotatedSize(sw, sh, rotation);
+      var full = document.createElement("canvas");
+      full.width = rot.width;
+      full.height = rot.height;
+      var ctx = full.getContext("2d");
+      ctx.save();
+      drawRotated(ctx, bmp._img || bmp, sw, sh, rotation);
+      ctx.restore();
+      if (bmp.close) bmp.close();
+      var sx = 0, sy = 0, cw = full.width, ch = full.height;
+      if (crop && crop.w > 0 && crop.h > 0) {
+        sx = Math.max(0, Math.round(crop.x * full.width));
+        sy = Math.max(0, Math.round(crop.y * full.height));
+        cw = Math.max(1, Math.round(crop.w * full.width));
+        ch = Math.max(1, Math.round(crop.h * full.height));
+        if (sx + cw > full.width) cw = full.width - sx;
+        if (sy + ch > full.height) ch = full.height - sy;
+      }
+      var scale = Math.min(1, maxDim / Math.max(cw, ch));
+      var dw = Math.max(1, Math.round(cw * scale));
+      var dh = Math.max(1, Math.round(ch * scale));
+      var out = document.createElement("canvas");
+      out.width = dw;
+      out.height = dh;
+      out.getContext("2d").drawImage(full, sx, sy, cw, ch, 0, 0, dw, dh);
+      return canvasToJpeg(out, quality).then(function (blob) {
+        return { blob: blob, width: dw, height: dh, cropPx: { x: sx, y: sy, w: cw, h: ch }, rotation: rotation };
+      });
+    });
+  }
+
+  function nativeDimensions(file) {
+    return decodeToBitmap(file).then(function (bmp) {
+      var out = { width: bmp.width, height: bmp.height };
+      if (bmp.close) bmp.close();
+      return out;
+    });
+  }
+
   global.CRSUtil = {
     MAX_DIM: MAX_DIM,
     JPEG_QUALITY: JPEG_QUALITY,
@@ -237,6 +418,14 @@
     setLog: setLog,
     logText: logText,
     downscale: downscale,
+    formatMb: formatMb,
+    sniffImageType: sniffImageType,
+    readHeader: readHeader,
+    decodeToBitmap: decodeToBitmap,
+    decodeHeic: decodeHeic,
+    applyTransform: applyTransform,
+    nativeDimensions: nativeDimensions,
+    rotatedSize: rotatedSize,
     saveBundle: saveBundle,
     loadBundle: loadBundle,
     clearBundle: function () {
