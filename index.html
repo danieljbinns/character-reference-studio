@@ -7,14 +7,14 @@
   <meta name="description" content="Upload reference photos, review them one by one, analyze each, or run a single-image recognition test across vision models. Browser-only except Pollinations API calls.">
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#1f3a34">
-  <meta name="crs-version" content="3.1.0">
+  <meta name="crs-version" content="3.2.0">
   <meta name="pollinations-app-key" content="">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f3a34'/%3E%3Crect x='7' y='8' width='18' height='16' rx='2' fill='none' stroke='%23e8d7b0' stroke-width='2'/%3E%3Ccircle cx='13' cy='14' r='2' fill='%23e8d7b0'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://gen.pollinations.ai" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=3.1.0">
+  <link rel="stylesheet" href="styles.css?v=3.2.0">
   <script defer src="https://cdn.jsdelivr.net/npm/@pollinations/ui@0.1.0-alpha.20/dist/connect.js"></script>
-  <script defer src="store.js?v=3.1.0"></script>
-  <script defer src="app.js?v=3.1.0"></script>
+  <script defer src="store.js?v=3.2.0"></script>
+  <script defer src="app.js?v=3.2.0"></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -35,7 +35,7 @@
         <span id="auth-status" class="auth-status" hidden></span>
         <button type="button" id="fallback-disconnect" class="btn btn-ghost btn-sm" hidden>Disconnect</button>
       </div>
-      <p class="badge">v3.1.0 · noindex · stops before LoRA training</p>
+      <p class="badge">v3.2.0 · noindex · stops before LoRA training</p>
     </div>
   </header>
 
@@ -200,6 +200,18 @@
           <p id="analyze-note" class="banner" hidden></p>
           <p id="analyze-cost" class="hint">Uses the default analysis model (token-priced, quest-payable). Change it in Recognition test.</p>
           <p class="hint"><a href="#stage-test" id="to-recog-from-analyze">Compare models in Recognition test</a></p>
+          <fieldset class="decision-rule">
+            <legend>Decision rule</legend>
+            <label class="field">Mark “needs your check” below confidence
+              <input type="number" id="rule-threshold" min="0" max="1" step="0.05" value="0.7">
+            </label>
+            <label class="check-row"><input type="checkbox" id="rule-second"> Run a second-opinion model when confidence is low</label>
+            <label class="field">Second-opinion model
+              <input type="text" id="rule-second-model" list="rule-models" autocomplete="off" spellcheck="false">
+              <datalist id="rule-models"></datalist>
+            </label>
+            <p class="hint">Below the threshold the app does not fill your angle/framing chips; it shows the model’s guess and asks you to choose.</p>
+          </fieldset>
           <div id="analyze-result" class="analyze-result" hidden>
             <div class="analyze-fields">
               <label class="field">Angle
@@ -350,11 +362,36 @@
     <section id="stage-test" class="panel" data-stage="test" hidden>
       <header class="panel-head is-wide">
         <h2>Recognition test</h2>
-        <p>Load one local image (or pick a photo already in this session) and run the same structured angle and framing prompt against one or more live Pollinations vision models. Compare results, mark which model was right, and set the default used by the Analyze step. This panel is a test bench — it does not advance the pipeline.</p>
+        <p>Compare live Pollinations vision models on the same structured angle and framing prompt. <strong>Single image</strong> shows results side by side for one photo. <strong>Benchmark</strong> scores models against images with known labels (accuracy, cost, speed, calibration) and recommends a default for Analyze. This panel is a test bench — it does not advance the pipeline.</p>
       </header>
 
+      <div class="recog-mode" role="group" aria-label="Recognition test mode">
+        <button type="button" class="btn btn-secondary btn-sm is-on" id="recog-mode-single" aria-pressed="true">Single image</button>
+        <button type="button" class="btn btn-ghost btn-sm" id="recog-mode-bench" aria-pressed="false">Benchmark</button>
+      </div>
+
       <div class="recog-layout">
-        <div class="recog-source">
+        <div class="recog-source" id="bench-source" hidden>
+          <h3>Benchmark set</h3>
+          <label class="radio-row"><input type="radio" name="bench-source" value="synthetic" checked> Built-in synthetic set (<span id="bench-synth-n">16</span> fictional cartoon images, known labels)</label>
+          <label class="radio-row"><input type="radio" name="bench-source" value="own"> My labeled photos (<span id="bench-own-n">0</span>) — the angle and framing chips you chose in Review are the ground truth</label>
+          <p id="bench-source-hint" class="hint"></p>
+          <label class="field">Concurrency
+            <select id="bench-concurrency">
+              <option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option><option>6</option>
+            </select>
+          </label>
+          <p id="bench-estimate" class="hint"></p>
+          <div class="toolbar wrap">
+            <button type="button" class="btn btn-primary" id="bench-run">Run benchmark</button>
+            <button type="button" class="btn btn-secondary" id="bench-stop" disabled>Stop</button>
+          </div>
+          <progress id="bench-progress" value="0" max="1" hidden></progress>
+          <p id="bench-note" class="banner" hidden></p>
+          <p class="hint">No retries: a failed call counts as a failure. The prompt is neutral — your tags are never sent to the model in a benchmark. Original image bytes are sent (a smaller preview only if a file is over the size limit).</p>
+        </div>
+
+        <div class="recog-source" id="recog-single-source">
           <div class="thumb analyze-preview" id="recog-preview-wrap">
             <img id="recog-preview" alt="Image for recognition test" hidden>
             <p id="recog-preview-empty" class="muted">No image loaded yet.</p>
@@ -392,11 +429,11 @@
           <div id="recog-model-list" class="recog-model-list" role="group" aria-label="Vision models"></div>
           <p id="recog-default" class="hint">Default Analyze model: <code id="recog-default-id">openai/gpt-5.4-nano</code></p>
           <div class="toolbar wrap">
-            <button type="button" class="btn btn-primary" id="recog-run">Run recognition test</button>
+            <span id="recog-single-run"><button type="button" class="btn btn-primary" id="recog-run">Run recognition test</button></span>
             <button type="button" class="btn btn-ghost btn-sm" id="recog-reset-default">Reset default to gpt-5.4-nano</button>
           </div>
           <p id="recog-note" class="banner" hidden></p>
-          <p class="hint">Each checked model gets the same prompt and the original image bytes (a smaller analysis preview is used only if the file is over the size limit). A content-filter block on one model does not stop the others.</p>
+          <p class="hint" id="recog-single-hint">Each checked model gets the same prompt and the original image bytes (a smaller analysis preview is used only if the file is over the size limit). A content-filter block on one model does not stop the others.</p>
         </div>
       </div>
 
@@ -404,6 +441,26 @@
         <h3>Results</h3>
         <p id="recog-results-summary" class="muted small"></p>
         <div id="recog-results-grid" class="recog-results-grid"></div>
+      </div>
+
+      <div id="bench-results" class="recog-results" hidden>
+        <h3>Leaderboard</h3>
+        <p id="bench-summary" class="muted small"></p>
+        <p class="hint"><strong>Recommendation rule:</strong> highest both-correct accuracy; ties broken by lower cost per correct answer, then lower median latency. A failed or refused call counts as wrong.</p>
+        <div class="table-wrap"><table id="bench-leaderboard" class="bench-table"></table></div>
+        <div class="toolbar wrap">
+          <button type="button" class="btn btn-primary" id="bench-set-default" disabled>Set as default analysis model</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="bench-export-json" disabled>Export JSON</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="bench-export-csv" disabled>Export CSV</button>
+        </div>
+        <h3>Angle confusion matrix</h3>
+        <label class="field bench-matrix-field">Model
+          <select id="bench-matrix-model"></select>
+        </label>
+        <p class="muted small">Rows are the true angle, columns are what the model said. Green = correct; amber = a mix-up.</p>
+        <div class="table-wrap" id="bench-matrix"></div>
+        <h3>Confusion highlights</h3>
+        <ul id="bench-highlights" class="bench-highlights"></ul>
       </div>
 
       <footer class="panel-foot">
@@ -439,7 +496,7 @@
   </section>
 
   <footer class="site-foot">
-    <p><a href="https://pollinations.ai/?ref=badge">Built with pollinations.ai</a> · Character Reference Studio v3.1.0 · Not for LoRA training in this build.</p>
+    <p><a href="https://pollinations.ai/?ref=badge">Built with pollinations.ai</a> · Character Reference Studio v3.2.0 · Not for LoRA training in this build.</p>
   </footer>
 </body>
 </html>

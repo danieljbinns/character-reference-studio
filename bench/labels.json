@@ -1,0 +1,171 @@
+{
+ "version": 1,
+ "description": "Synthetic validation set: one fictional stylized cartoon adult character, fully clothed. Generated with black-forest-labs/flux.2-klein-4b on Pollinations; every label was assigned after viewing the image (not copied from the generation prompt). Some images are crops at a known body cut line or horizontal mirrors of a verified image.",
+ "conventions": {
+  "left/right": "Named by the side of the subject's FACE shown to the camera. 'left' = the subject's left cheek/ear is toward the camera and the nose points toward the LEFT edge of the frame. 'right' = nose points toward the RIGHT edge of the frame.",
+  "framing": "close-up/head = cut at the neck; head-and-shoulders = cut at the upper chest; half body = cut at the waist/hips; three-quarter body = cut at mid-thigh to knees; full body = feet in frame."
+ },
+ "images": [
+  {
+   "id": "syn-01",
+   "file": "syn-01.jpg",
+   "angle": "front",
+   "framing": "close-up/head",
+   "note": "cropped at a known body cut line",
+   "width": 583,
+   "height": 364,
+   "bytes": 13841
+  },
+  {
+   "id": "syn-02",
+   "file": "syn-02.jpg",
+   "angle": "front",
+   "framing": "head-and-shoulders",
+   "note": "cropped at a known body cut line",
+   "width": 768,
+   "height": 543,
+   "bytes": 16660
+  },
+  {
+   "id": "syn-03",
+   "file": "syn-03.jpg",
+   "angle": "front",
+   "framing": "half body",
+   "note": "cropped at a known body cut line",
+   "width": 768,
+   "height": 890,
+   "bytes": 26489
+  },
+  {
+   "id": "syn-04",
+   "file": "syn-04.jpg",
+   "angle": "front",
+   "framing": "three-quarter body",
+   "note": "cropped at a known body cut line",
+   "width": 768,
+   "height": 808,
+   "bytes": 19738
+  },
+  {
+   "id": "syn-05",
+   "file": "syn-05.jpg",
+   "angle": "front",
+   "framing": "full body",
+   "note": "as generated",
+   "width": 768,
+   "height": 1024,
+   "bytes": 32420
+  },
+  {
+   "id": "syn-06",
+   "file": "syn-06.jpg",
+   "angle": "3/4 left",
+   "framing": "head-and-shoulders",
+   "note": "as generated",
+   "width": 768,
+   "height": 1024,
+   "bytes": 32876
+  },
+  {
+   "id": "syn-07",
+   "file": "syn-07.jpg",
+   "angle": "3/4 right",
+   "framing": "head-and-shoulders",
+   "note": "as generated",
+   "width": 768,
+   "height": 1024,
+   "bytes": 31120
+  },
+  {
+   "id": "syn-08",
+   "file": "syn-08.jpg",
+   "angle": "3/4 left",
+   "framing": "half body",
+   "note": "as generated",
+   "width": 768,
+   "height": 1024,
+   "bytes": 34219
+  },
+  {
+   "id": "syn-09",
+   "file": "syn-09.jpg",
+   "angle": "3/4 right",
+   "framing": "half body",
+   "note": "as generated",
+   "width": 768,
+   "height": 1024,
+   "bytes": 30737
+  },
+  {
+   "id": "syn-10",
+   "file": "syn-10.jpg",
+   "angle": "profile left",
+   "framing": "close-up/head",
+   "note": "cropped at a known body cut line",
+   "width": 768,
+   "height": 532,
+   "bytes": 15349
+  },
+  {
+   "id": "syn-11",
+   "file": "syn-11.jpg",
+   "angle": "profile right",
+   "framing": "close-up/head",
+   "note": "cropped at a known body cut line",
+   "width": 768,
+   "height": 532,
+   "bytes": 15803
+  },
+  {
+   "id": "syn-12",
+   "file": "syn-12.jpg",
+   "angle": "profile left",
+   "framing": "full body",
+   "note": "horizontal mirror of a verified image",
+   "width": 768,
+   "height": 1024,
+   "bytes": 21897
+  },
+  {
+   "id": "syn-13",
+   "file": "syn-13.jpg",
+   "angle": "profile right",
+   "framing": "half body",
+   "note": "horizontal mirror of a verified image; cropped at a known body cut line",
+   "width": 768,
+   "height": 906,
+   "bytes": 21626
+  },
+  {
+   "id": "syn-14",
+   "file": "syn-14.jpg",
+   "angle": "back",
+   "framing": "head-and-shoulders",
+   "note": "cropped at a known body cut line",
+   "width": 768,
+   "height": 625,
+   "bytes": 13868
+  },
+  {
+   "id": "syn-15",
+   "file": "syn-15.jpg",
+   "angle": "back",
+   "framing": "three-quarter body",
+   "note": "cropped at a known body cut line",
+   "width": 768,
+   "height": 808,
+   "bytes": 23180
+  },
+  {
+   "id": "syn-16",
+   "file": "syn-16.jpg",
+   "angle": "back",
+   "framing": "full body",
+   "note": "as generated",
+   "width": 768,
+   "height": 1024,
+   "bytes": 23411
+  }
+ ],
+ "verification": "Every image was viewed (Read as a PNG/JPEG) by the author after generation or cropping. Labels were assigned from what is visible, not from the generation prompt: the generator often ignored requested framing and sometimes the requested side. Left/right is named by where the nose points in the frame."
+}

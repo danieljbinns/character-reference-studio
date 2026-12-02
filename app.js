@@ -1,10 +1,10 @@
-/* Character Reference Studio v3.1.0
-   Sequential review, per-image analysis, recognition test, select-5, full-quality refs to Flux.
+/* Character Reference Studio v3.2.0
+   Sequential review, per-image analysis, recognition test + benchmark, select-5, full-quality refs to Flux.
    Never logs secret keys. */
 (function () {
   "use strict";
 
-  var VERSION = "3.1.0";
+  var VERSION = "3.2.0";
   var MAX_REFS = 5;
   var GOAL = 5;
   var KLEIN_COST = 0.005;
@@ -15,6 +15,9 @@
   var ANALYZE_MODEL_DEFAULT = "openai/gpt-5.4-nano";
   var ANALYZE_MODEL_STORE = "crs.analyze.model";
   var TEXT_MODELS_URL = "https://gen.pollinations.ai/text/models";
+  var DECISION_STORE = "crs.decision.rule";
+  var BENCH_STORE = "crs.bench.last";
+  var BENCH_NEUTRAL_TEXT = "Analyze this single reference photo for angle and framing.";
   var GENERATE_MODEL = "black-forest-labs/flux.2-klein-4b";
   var KEY_STORE = "crs.pollinations.sk";
   var STATE_STORE = "crs.pollinations.state";
@@ -85,7 +88,7 @@
       "nav-test", "recog-preview", "recog-preview-empty", "recog-file-meta", "recog-pick-btn", "recog-file-input",
       "recog-existing", "recog-refresh", "recog-recommend", "recog-clear", "recog-official", "recog-hide-paid",
       "recog-hide-down", "recog-search", "recog-model-list", "recog-catalog-meta", "recog-default", "recog-default-id",
-      "recog-run", "recog-reset-default", "recog-note", "recog-results", "recog-results-summary", "recog-results-grid",
+      "recog-run", "recog-reset-default", "recog-mode-single", "recog-mode-bench", "recog-single-run", "bench-source", "bench-synth-n", "bench-own-n", "bench-source-hint", "bench-concurrency", "bench-estimate", "bench-run", "bench-stop", "bench-progress", "bench-note", "bench-results", "bench-summary", "bench-leaderboard", "bench-set-default", "bench-export-json", "bench-export-csv", "bench-matrix-model", "bench-matrix", "bench-highlights", "rule-threshold", "rule-second", "rule-second-model", "rule-models", "recog-note", "recog-results", "recog-results-summary", "recog-results-grid",
       "select-hint", "select-grid", "confirm-select",
       "norm-background", "norm-clothing",
       "goal-fill", "goal-count", "goal-slots", "gen-shot", "gen-next-hint", "provider-row",
@@ -985,18 +988,15 @@
   }
 
   function normalizeAngle(value) {
-    var s = String(value || "").toLowerCase().replace(/three[-\s]?quarter/g, "3/4").replace(/¾/g, "3/4").replace(/front[-\s]?view/g, "front");
     var known = canonicalLabel(ANGLE_CLASSES, value);
     if (known) return known;
+    var s = String(value || "").toLowerCase().replace(/three[-\s]?quarter/g, "3/4").replace(/¾/g, "3/4").replace(/front[-\s]?view/g, "front");
     var hasYaw = /front|profile|3\/4|back|behind/.test(s);
     if (/high|bird'?s|overhead|looking down/.test(s) && !hasYaw) return "high";
     if (/(low|worm|upward|looking up|from below)/.test(s) && !hasYaw) return "low";
-    if (/profile/.test(s) && /left/.test(s)) return "profile left";
-    if (/profile/.test(s) && /right/.test(s)) return "profile right";
-    if (/profile/.test(s) || /side view|side-view/.test(s)) return "profile left";
-    if (/3\/4/.test(s) && /left/.test(s)) return "3/4 left";
-    if (/3\/4/.test(s) && /right/.test(s)) return "3/4 right";
-    if (/3\/4/.test(s)) return "3/4 left";
+    var side = /left/.test(s) ? "left" : (/right/.test(s) ? "right" : "");
+    if (/profile|side view|side-view/.test(s)) return side ? "profile " + side : "";
+    if (/3\/4/.test(s)) return side ? "3/4 " + side : "";
     if (/back|behind|rear/.test(s)) return "back";
     if (/front|facing|head-on|head on/.test(s)) return "front";
     return "";
@@ -1045,23 +1045,25 @@
       '"identity": short visual description of the person,',
       '"classWord": usually "person"',
       "}",
+      "LEFT and RIGHT are decided by where the NOSE points inside the image frame, which equals which side of the subject's face is turned toward the camera:",
+      "- nose pointing toward the LEFT edge of the frame = LEFT (the subject's left cheek and left ear are the near side).",
+      "- nose pointing toward the RIGHT edge of the frame = RIGHT (the subject's right cheek and right ear are the near side).",
       "ANGLE means the subject's yaw unless pitch is the dominant composition:",
-      "- front: face toward camera; both eyes equally visible; nose centered on the face; both ears similarly visible or similarly hidden.",
-      "- 3/4 left: more of the SUBJECT'S LEFT cheek is visible; the subject's right ear is often hidden; the nose points toward the right side of the frame.",
-      "- 3/4 right: more of the SUBJECT'S RIGHT cheek is visible; the subject's left ear is often hidden; the nose points toward the left side of the frame.",
-      "- profile left: true side view of the subject's left side; only the left eye and left ear are visible; the far eye is hidden; the nose points to the right edge of the frame.",
-      "- profile right: true side view of the subject's right side; only the right eye and right ear are visible; the nose points to the left edge of the frame.",
+      "- front: face toward camera; both eyes equally visible and equally sized; nose centered on the face; both ears similarly visible or similarly hidden.",
+      "- 3/4 left or 3/4 right (about 45 degrees): the head is turned partway; BOTH eyes are still visible but the far eye is smaller and partly hidden by the nose bridge; the far cheek is still visible; only the near ear shows clearly; the nose does not break the cheek outline.",
+      "- profile left or profile right (about 90 degrees): a true side view; only ONE eye is visible (or none), the far eye is completely hidden, the nose tip sticks out past the face outline, one ear sits in the middle of the head. If both eyes are visible it is NOT a profile.",
       "- back: the face is not visible; we see the back of the head or body.",
-      "- high: use only when the camera is clearly above the head looking down (bird's-eye) and that is the main trait. Otherwise put height in cameraHeight and use a yaw label for angle.",
+      "- high: use only when the camera is clearly above the head looking down and that is the main trait. Otherwise put height in cameraHeight and use a yaw label for angle.",
       "- low: use only when the camera is clearly below the chin looking up. Otherwise use cameraHeight.",
-      "Left and right are the SUBJECT'S left and right, not the photographer's.",
+      "Judge the head angle (not the body angle) when they differ.",
       "FRAMING is where the frame cuts the body:",
       "- extreme close-up: tighter than a face — crops forehead or chin heavily, or isolates eyes/mouth.",
-      "- close-up/head: the head fills the frame; the crop is around mid-neck; shoulders are mostly out.",
-      "- head-and-shoulders: head plus shoulders; the frame cuts around the upper chest or armpits.",
-      "- half body: the frame cuts around the waist or belt.",
-      "- three-quarter body: the frame cuts around mid-thigh or the knees; feet are out.",
+      "- close-up/head: the head fills the frame; the bottom edge is at the neck or collar; shoulders are mostly out.",
+      "- head-and-shoulders: head plus shoulders; the bottom edge cuts across the upper chest or armpits.",
+      "- half body: the bottom edge cuts around the waist, belt or hips.",
+      "- three-quarter body: the bottom edge cuts around mid-thigh or the knees; feet are out.",
       "- full body: head to toe, with the feet in or almost in the frame.",
+      "Pick exactly one value from each list. Use confidence below 0.6 when two classes are plausible.",
       "If user tags are provided, use them only when they match what you see; otherwise trust the image.",
       "If the image is a drawing, mannequin, or illustration, still classify angle and framing the same way and say so in qualityNotes."
     ].join(" ");
@@ -1135,11 +1137,12 @@
     };
   }
 
-  function applyParsedAnalysis(photo, parsed) {
+  function applyParsedAnalysis(photo, parsed, opts) {
+    opts = opts || {};
     parsed = parsed || {};
     var occ = parseOcclusions(parsed.occlusions);
-    var angle = normalizeAngle(parsed.angle) || photo.angle || "";
-    var framing = normalizeFraming(parsed.framing) || photo.framing || "";
+    var angle = ANGLE_CLASSES.indexOf(parsed.angle) >= 0 ? parsed.angle : (normalizeAngle(parsed.angle) || "");
+    var framing = FRAMING_CLASSES.indexOf(parsed.framing) >= 0 ? parsed.framing : (normalizeFraming(parsed.framing) || "");
     photo.analysis = {
       shotId: normalizeShotId(parsed.shotId) || shotFromTags({ angle: angle, framing: framing }),
       angle: angle,
@@ -1151,13 +1154,18 @@
       cameraHeight: parsed.cameraHeight ? String(parsed.cameraHeight) : "",
       caption: parsed.qualityNotes || parsed.caption || "",
       tags: parsed.tags || [],
-      approved: !!(photo.analysis && photo.analysis.approved),
+      needsCheck: !!opts.needsCheck,
+      modelId: opts.modelId || "",
+      secondOpinion: opts.secondOpinion || null,
+      approved: false,
       rawOk: true
     };
     if (parsed.identity && !state.identity) state.identity = String(parsed.identity);
     if (parsed.classWord) state.classWord = String(parsed.classWord);
-    if (angle) photo.angle = angle;
-    if (framing) photo.framing = framing;
+    if (!opts.needsCheck) {
+      if (angle && !photo.userAngle) photo.angle = angle;
+      if (framing && !photo.userFraming) photo.framing = framing;
+    }
     return photo.analysis;
   }
 
@@ -1165,8 +1173,10 @@
     var a = (photo && photo.analysis) || {};
     fillClassSelect(els.analyzeAngle, ANGLE_CLASSES, photo && photo.angle && ANGLE_CLASSES.indexOf(photo.angle) < 0 ? [photo.angle] : []);
     fillClassSelect(els.analyzeFraming, FRAMING_CLASSES, photo && photo.framing && FRAMING_CLASSES.indexOf(photo.framing) < 0 ? [photo.framing] : []);
-    if (els.analyzeAngle) els.analyzeAngle.value = a.angle || (photo && photo.angle) || "";
-    if (els.analyzeFraming) els.analyzeFraming.value = a.framing || (photo && photo.framing) || "";
+    var nc = !!a.needsCheck;
+    if (els.analyzeAngle) els.analyzeAngle.value = nc ? ((photo && photo.userAngle) || "") : (a.angle || (photo && photo.angle) || "");
+    if (els.analyzeFraming) els.analyzeFraming.value = nc ? ((photo && photo.userFraming) || "") : (a.framing || (photo && photo.framing) || "");
+    if (els.analyzeResult) els.analyzeResult.classList.toggle("needs-check", nc);
     if (els.analyzeShot) {
       var sel = a.shotId || (photo ? shotFromTags(photo) : SHOTS[0].id);
       els.analyzeShot.innerHTML = SHOTS.map(function (s) {
@@ -1181,7 +1191,7 @@
     if (els.analyzeConfidence) {
       if (typeof a.confidence === "number") {
         els.analyzeConfidence.hidden = false;
-        els.analyzeConfidence.textContent = "Model confidence: " + Math.round(a.confidence * 100) + "%" + (a.cameraHeight ? " · camera height: " + a.cameraHeight : "");
+        els.analyzeConfidence.textContent = "Model confidence: " + Math.round(a.confidence * 100) + "%" + (a.modelId ? " · " + a.modelId : "") + (a.cameraHeight ? " · camera height: " + a.cameraHeight : "") + (nc ? " · model guessed " + (a.angle || "?") + " / " + (a.framing || "?") : "");
       } else {
         els.analyzeConfidence.hidden = !a.cameraHeight;
         els.analyzeConfidence.textContent = a.cameraHeight ? "Camera height: " + a.cameraHeight : "";
@@ -1304,6 +1314,7 @@
         }
         renderRecogModelList();
         updateAnalyzeCostHint();
+        fillRuleModelList();
         return models;
       });
     }).catch(function (err) {
@@ -1473,28 +1484,24 @@
     lg("info", "recog", "Using uploaded photo " + recogState.fileName + " (" + recogState.fileType + ", " + recogState.fileSize + " bytes) for recognition test.");
   }
 
-  function prepareRecogImage(file) {
-    var w = recogState.width || 0;
-    var h = recogState.height || 0;
-    var usePreview = file.size > ANALYZE_PREVIEW_BYTES || Math.max(w, h) > ANALYZE_PREVIEW_DIM;
+  function prepareVisionFile(file, w, h, evt) {
+    var usePreview = file.size > ANALYZE_PREVIEW_BYTES || Math.max(w || 0, h || 0) > ANALYZE_PREVIEW_DIM;
     if (!usePreview) {
-      lg("info", "recog", "Sending the original " + (file.type || "image") + " (" + file.size + " bytes) with no recompression.");
+      lg("info", evt, "Sending the original " + (file.type || "image") + " (" + file.size + " bytes) with no recompression.");
       return Promise.resolve({ file: file, preview: false });
     }
     return CRSUtil.makeThumb(file, { maxDim: ANALYZE_PREVIEW_DIM }).then(function (thumb) {
-      lg("info", "recog", "analysis preview only — original is over the size limit, sending a " + thumb.width + "x" + thumb.height + " / " + thumb.blob.size + " byte JPEG preview. The source file is unchanged.");
+      lg("info", evt, "analysis preview only — original is over the size limit, sending a " + thumb.width + "x" + thumb.height + " / " + thumb.blob.size + " byte JPEG preview. The source file is unchanged.");
       return { file: new File([thumb.blob], "analysis-preview-only.jpg", { type: "image/jpeg" }), preview: true };
     });
   }
 
+  function prepareRecogImage(file) {
+    return prepareVisionFile(file, recogState.width, recogState.height, "recog");
+  }
+
   function recogUserText() {
-    var photo = recogState.photoId ? photoById(recogState.photoId) : null;
-    var parts = ["Analyze this single reference photo for angle and framing."];
-    parts.push("Name: " + recogState.fileName + ".");
-    if (photo) {
-      parts.push("User tags: angle=" + (photo.angle || "unset") + ", framing=" + (photo.framing || "unset") + ", notes=" + (photo.notes || "none") + ".");
-    }
-    return parts.join(" ");
+    return BENCH_NEUTRAL_TEXT;
   }
 
   function parseContentFilter(status, text, json) {
@@ -1505,9 +1512,12 @@
     return parseApiError(status, text, json);
   }
 
-  function runOneRecogModel(modelId, dataUrl, imgFile) {
+  function runOneRecogModel(modelId, dataUrl, imgFile, opts) {
+    opts = opts || {};
+    var evName = opts.event || "recog";
     var meta = recogState.byId[modelId] || { id: modelId, pricing: {} };
     var ctrl = new AbortController();
+    if (opts.onController) opts.onController(ctrl);
     var timer = setTimeout(function () { ctrl.abort(); }, 90000);
     var t0 = Date.now();
     var body = {
@@ -1515,7 +1525,7 @@
       messages: [
         { role: "system", content: analyzePrompt() },
         { role: "user", content: [
-          { type: "text", text: recogUserText() },
+          { type: "text", text: opts.text || recogUserText() },
           { type: "image_url", image_url: { url: dataUrl } }
         ] }
       ],
@@ -1527,9 +1537,9 @@
         try { json = JSON.parse(text); } catch (e) { json = null; }
         var ms = Date.now() - t0;
         var usage = (json && json.usage) || null;
-        var cost = estimateModelCost(meta, usage);
+        var cost = res.ok ? estimateModelCost(meta, usage) : { pollen: 0, estimated: true, usage: null };
         var excerpt = (text || "").slice(0, 240);
-        lg(res.ok ? "info" : "error", "recog",
+        lg(res.ok ? "info" : "error", evName,
           modelId + " HTTP " + res.status + " in " + ms + " ms. " +
           (res.ok ? "OK" : "Excerpt: " + excerpt) +
           (usageFromHeaders(res.headers) ? " usage=" + usageFromHeaders(res.headers) : "") +
@@ -1557,6 +1567,9 @@
           parsed.angle = normalizeAngle(parsed.angle) || parsed.angle || "";
           parsed.framing = normalizeFraming(parsed.framing) || parsed.framing || "";
           parsed.occlusions = parseOcclusions(parsed.occlusions);
+          var cf = parsed.confidence;
+          if (typeof cf === "string") cf = parseFloat(cf);
+          if (typeof cf === "number" && isFinite(cf)) { if (cf > 1 && cf <= 100) cf = cf / 100; parsed.confidence = Math.max(0, Math.min(1, cf)); } else parsed.confidence = null;
         }
         return {
           modelId: modelId,
@@ -1574,12 +1587,13 @@
       });
     }).catch(function (err) {
       var msg = (err && err.name === "AbortError") ? "Timed out after 90s." : ((err && err.message) || "Request failed.");
-      lg("error", "recog", modelId + " failed: " + msg);
+      lg("error", evName, modelId + " failed: " + msg);
       return {
         modelId: modelId,
         title: meta.title || modelId,
         ok: false,
         status: 0,
+        aborted: !!(opts.stopped && opts.stopped()),
         ms: Date.now() - t0,
         cost: { pollen: 0, estimated: true },
         usage: null,
@@ -1672,7 +1686,505 @@
     });
   }
 
+  /* ---------- Decision rule (main Analyze) ---------- */
+  function getDecisionRule() {
+    var d = { threshold: 0.7, secondOpinion: false, secondModel: "openai/gpt-6-luna" };
+    try {
+      var s = JSON.parse(localStorage.getItem(DECISION_STORE) || "null");
+      if (s) {
+        if (typeof s.threshold === "number" && s.threshold >= 0 && s.threshold <= 1) d.threshold = s.threshold;
+        d.secondOpinion = !!s.secondOpinion;
+        if (typeof s.secondModel === "string" && /^[\w./:+-]+$/.test(s.secondModel) && s.secondModel.length < 160) d.secondModel = s.secondModel;
+      }
+    } catch (e) {}
+    return d;
+  }
+
+  function saveDecisionRule(d) {
+    try { localStorage.setItem(DECISION_STORE, JSON.stringify(d)); } catch (e) {}
+  }
+
+  function paintRuleForm() {
+    var d = getDecisionRule();
+    if (els.ruleThreshold) els.ruleThreshold.value = String(d.threshold);
+    if (els.ruleSecond) els.ruleSecond.checked = d.secondOpinion;
+    if (els.ruleSecondModel) els.ruleSecondModel.value = d.secondModel;
+  }
+
+  function readRuleForm() {
+    var d = getDecisionRule();
+    if (els.ruleThreshold) {
+      var th = parseFloat(els.ruleThreshold.value);
+      if (isFinite(th) && th >= 0 && th <= 1) d.threshold = th;
+    }
+    if (els.ruleSecond) d.secondOpinion = !!els.ruleSecond.checked;
+    if (els.ruleSecondModel) {
+      var m = els.ruleSecondModel.value.trim();
+      if (m && /^[\w./:+-]+$/.test(m) && m.length < 160) d.secondModel = m;
+    }
+    saveDecisionRule(d);
+    lg("info", "analyze", "Decision rule saved: needs-your-check below " + d.threshold + ", second opinion " + (d.secondOpinion ? "on (" + d.secondModel + ")" : "off") + ".");
+    return d;
+  }
+
+  function fillRuleModelList() {
+    if (!els.ruleModels) return;
+    els.ruleModels.innerHTML = recogState.catalog.map(function (m) {
+      return "<option value=\"" + escapeHtml(m.id) + "\">" + escapeHtml(m.title) + "</option>";
+    }).join("");
+  }
+
+  function isLowConfidence(row, rule) {
+    if (!row || !row.ok || !row.parsed) return true;
+    var c = row.parsed.confidence;
+    if (typeof c !== "number") return true;
+    if (c < rule.threshold) return true;
+    if (ANGLE_CLASSES.indexOf(row.parsed.angle) < 0 || FRAMING_CLASSES.indexOf(row.parsed.framing) < 0) return true;
+    return false;
+  }
+
+  /* ---------- Benchmark ---------- */
+  var benchState = {
+    source: "synthetic", running: false, stopped: false, controllers: [], records: [],
+    total: 0, done: 0, startedAt: "", finishedAt: "", fromSaved: false, synth: null, imgCache: {}, setCount: 0
+  };
+
+  function setRecogMode(mode) {
+    var bench = mode === "bench";
+    benchState.mode = bench ? "bench" : "single";
+    if (els.recogModeSingle) { els.recogModeSingle.classList.toggle("is-on", !bench); els.recogModeSingle.setAttribute("aria-pressed", String(!bench)); }
+    if (els.recogModeBench) { els.recogModeBench.classList.toggle("is-on", bench); els.recogModeBench.setAttribute("aria-pressed", String(bench)); }
+    var single = document.getElementById("recog-single-source");
+    if (single) single.hidden = bench;
+    if (els.benchSource) els.benchSource.hidden = !bench;
+    if (els.recogSingleRun) els.recogSingleRun.hidden = bench;
+    var hint = document.getElementById("recog-single-hint");
+    if (hint) hint.hidden = bench;
+    if (els.recogNote) els.recogNote.hidden = bench || els.recogNote.hidden;
+    if (els.recogResults) els.recogResults.hidden = bench || !recogState.results.length;
+    if (els.benchResults) els.benchResults.hidden = !bench || !benchState.records.length;
+    if (bench) { refreshBenchSource(); renderBench(); }
+  }
+
+  function loadSyntheticSet() {
+    if (benchState.synth) return Promise.resolve(benchState.synth);
+    return fetch("bench/labels.json?v=" + VERSION).then(function (r) {
+      if (!r.ok) throw new Error("bench/labels.json HTTP " + r.status);
+      return r.json();
+    }).then(function (doc) {
+      benchState.synth = (doc.images || []).map(function (im) {
+        return { id: im.id, angle: im.angle, framing: im.framing, url: "bench/" + im.file + "?v=" + VERSION, name: im.file, synthetic: true };
+      });
+      return benchState.synth;
+    });
+  }
+
+  function userLabelOf(p) {
+    var a = p.userAngle || (p.analysis ? "" : p.angle) || "";
+    var f = p.userFraming || (p.analysis ? "" : p.framing) || "";
+    return { angle: a, framing: f };
+  }
+
+  function ownBenchItems() {
+    var out = [];
+    state.photos.forEach(function (p) {
+      if (p.excluded) return;
+      var l = userLabelOf(p);
+      if (ANGLE_CLASSES.indexOf(l.angle) < 0 || FRAMING_CLASSES.indexOf(l.framing) < 0) return;
+      out.push({ id: p.id, angle: l.angle, framing: l.framing, photoId: p.id, name: p.name || p.origName, synthetic: false });
+    });
+    return out;
+  }
+
+  function benchItems() {
+    return benchState.source === "own" ? Promise.resolve(ownBenchItems()) : loadSyntheticSet();
+  }
+
+  function benchImage(item) {
+    var key = (item.synthetic ? "s:" : "p:") + item.id;
+    if (benchState.imgCache[key]) return Promise.resolve(benchState.imgCache[key]);
+    var getFile;
+    var w = 0, h = 0;
+    if (item.synthetic) {
+      getFile = fetch(item.url).then(function (r) {
+        if (!r.ok) throw new Error(item.name + " HTTP " + r.status);
+        return r.blob();
+      }).then(function (b) { return new File([b], item.name, { type: /^image\//.test(b.type) ? b.type : (/\.png$/i.test(item.name) ? "image/png" : "image/jpeg") }); });
+    } else {
+      var photo = photoById(item.photoId);
+      var f = photo && (sendFile(photo) || originalFile(photo));
+      if (!f) return Promise.reject(new Error("File missing for " + item.name));
+      w = photo.sendWidth || photo.width; h = photo.sendHeight || photo.height;
+      getFile = Promise.resolve(f);
+    }
+    return getFile.then(function (file) {
+      return prepareVisionFile(file, w, h, "bench").then(function (prep) {
+        return fileToDataUrl(prep.file).then(function (dataUrl) {
+          var img = { dataUrl: dataUrl, file: prep.file, preview: prep.preview };
+          benchState.imgCache[key] = img;
+          return img;
+        });
+      });
+    });
+  }
+
+  function benchEstimateText() {
+    var ids = selectedRecogIds();
+    var n = benchState.source === "own" ? ownBenchItems().length : (benchState.synth ? benchState.synth.length : 16);
+    var est = 0;
+    ids.forEach(function (id) { var m = recogState.byId[id]; if (m) est += estimateModelCost(m, null).pollen * n; });
+    return ids.length + " model" + (ids.length === 1 ? "" : "s") + " × " + n + " images = " + (ids.length * n) + " calls, about " + formatPollen(est) + " pollen (rough, from token prices).";
+  }
+
+  function refreshBenchSource() {
+    var own = ownBenchItems().length;
+    if (els.benchOwnN) els.benchOwnN.textContent = String(own);
+    if (els.benchSynthN) els.benchSynthN.textContent = String(benchState.synth ? benchState.synth.length : 16);
+    var hint = els.benchSourceHint;
+    if (hint) {
+      hint.textContent = benchState.source === "own"
+        ? (own ? own + " of your photos have angle and framing chips chosen in Review. Those chips are treated as ground truth, so label carefully." : "None of your photos are labeled yet. In Review, choose an angle chip and a framing chip, then Save. Photos with old chips (like “3/4”) or “other” are skipped.")
+        : "Fictional cartoon person, fully clothed. Each label was checked by viewing the image. Left/right is named by where the nose points in the frame.";
+    }
+    if (els.benchEstimate) els.benchEstimate.textContent = benchEstimateText();
+    if (!benchState.synth) loadSyntheticSet().then(function () { if (els.benchSynthN) els.benchSynthN.textContent = String(benchState.synth.length); if (els.benchEstimate) els.benchEstimate.textContent = benchEstimateText(); }).catch(function () {});
+  }
+
+  function updateBenchProgress() {
+    if (!els.benchProgress) return;
+    els.benchProgress.hidden = !benchState.running && benchState.done >= benchState.total;
+    els.benchProgress.max = Math.max(1, benchState.total);
+    els.benchProgress.value = benchState.done;
+    if (benchState.running) setNotice(els.benchNote, "Running… " + benchState.done + " of " + benchState.total + " calls done" + (benchState.stopped ? " (stopping)" : "") + ".", false);
+  }
+
+  function benchRecord(task, row) {
+    var p = row.parsed || {};
+    var occ = p.occlusions || {};
+    return {
+      modelId: task.modelId,
+      imageId: task.item.id,
+      synthetic: !!task.item.synthetic,
+      truthAngle: task.item.angle,
+      truthFraming: task.item.framing,
+      predAngle: p.angle || "",
+      predFraming: p.framing || "",
+      glasses: !!occ.glasses, hat: !!occ.hat, hands: !!occ.hands,
+      confidence: typeof p.confidence === "number" ? p.confidence : null,
+      ms: row.ms,
+      status: row.status,
+      ok: !!row.ok,
+      refused: row.status === 422 || /content filter|content safety/i.test(row.error || ""),
+      parseFail: !!(row.ok && !row.parsed),
+      aborted: !!row.aborted,
+      pollen: row.ok && row.cost ? row.cost.pollen : 0,
+      pollenEstimated: !!(row.cost && row.cost.estimated),
+      error: row.ok ? "" : String(row.error || "").slice(0, 160)
+    };
+  }
+
+  function runBenchTask(task) {
+    return benchImage(task.item).then(function (img) {
+      return runOneRecogModel(task.modelId, img.dataUrl, img.file, {
+        text: BENCH_NEUTRAL_TEXT,
+        event: "bench",
+        onController: function (c) { benchState.controllers.push(c); },
+        stopped: function () { return benchState.stopped; }
+      }).then(function (row) { return benchRecord(task, row); });
+    }).catch(function (err) {
+      lg("error", "bench", task.modelId + " / " + task.item.id + " could not run: " + ((err && err.message) || err));
+      return benchRecord(task, { ok: false, status: 0, ms: 0, cost: { pollen: 0, estimated: true }, error: (err && err.message) || "Could not run", parsed: null, aborted: benchState.stopped });
+    });
+  }
+
+  function runBenchTasks(tasks, conc) {
+    return new Promise(function (resolve) {
+      var i = 0, active = 0;
+      function pump() {
+        while (active < conc && i < tasks.length && !benchState.stopped) {
+          (function (task) {
+            active++;
+            runBenchTask(task).then(function (rec) {
+              benchState.records.push(rec);
+              benchState.done++;
+              updateBenchProgress();
+            }).then(function () {
+              active--;
+              if (benchState.done % 8 === 0) renderBench();
+              pump();
+            });
+          })(tasks[i++]);
+        }
+        if (active === 0 && (i >= tasks.length || benchState.stopped)) resolve();
+      }
+      pump();
+    });
+  }
+
+  function runBenchmark() {
+    if (benchState.running) return Promise.resolve();
+    if (!requireKey()) return Promise.resolve();
+    var ids = selectedRecogIds();
+    if (!ids.length) { showToast("Check at least one vision model."); return Promise.resolve(); }
+    var conc = Math.max(1, Math.min(6, Number(els.benchConcurrency && els.benchConcurrency.value) || 3));
+    benchState.running = true; benchState.stopped = false; benchState.controllers = [];
+    benchState.records = []; benchState.fromSaved = false; benchState.done = 0; benchState.total = 0;
+    benchState.startedAt = new Date().toISOString(); benchState.finishedAt = "";
+    if (els.benchRun) els.benchRun.disabled = true;
+    if (els.benchStop) els.benchStop.disabled = false;
+    setNotice(els.benchNote, "Preparing…", false);
+    return benchItems().then(function (items) {
+      if (!items.length) throw new Error("No labeled images in this set. Label photos in Review first, or use the synthetic set.");
+      benchState.setCount = items.length;
+      var tasks = [];
+      items.forEach(function (it) { ids.forEach(function (m) { tasks.push({ item: it, modelId: m }); }); });
+      benchState.total = tasks.length;
+      lg("info", "bench", "Benchmark started: " + ids.length + " models × " + items.length + " " + benchState.source + " images = " + tasks.length + " calls, concurrency " + conc + ", retries 0.");
+      updateBenchProgress();
+      return runBenchTasks(tasks, conc);
+    }).then(function () {
+      benchState.finishedAt = new Date().toISOString();
+      var scored = scoreBench(benchState.records);
+      var spent = benchState.records.reduce(function (s, r) { return s + (r.pollen || 0); }, 0);
+      lg("info", "bench", "Benchmark " + (benchState.stopped ? "stopped" : "finished") + ": " + benchState.records.length + " calls, " + formatPollen(spent) + " pollen" + (scored.rows[0] ? ", leader " + scored.rows[0].modelId + " (both-correct " + Math.round(scored.rows[0].bothAcc * 100) + "%)" : "") + ".");
+      setNotice(els.benchNote, benchState.stopped ? "Stopped. Results below cover the calls that finished." : "Done. Results saved in this browser.", false);
+      saveBench();
+    }).catch(function (err) {
+      var msg = (err && err.message) || "Benchmark failed.";
+      lg("error", "bench", msg);
+      setNotice(els.benchNote, msg, true);
+    }).then(function () {
+      benchState.running = false;
+      if (els.benchRun) els.benchRun.disabled = false;
+      if (els.benchStop) els.benchStop.disabled = true;
+      updateBenchProgress();
+      renderBench();
+    });
+  }
+
+  function stopBenchmark() {
+    if (!benchState.running) return;
+    benchState.stopped = true;
+    benchState.controllers.forEach(function (c) { try { c.abort(); } catch (e) {} });
+    lg("info", "bench", "Stop pressed: aborting in-flight calls and queueing no more.");
+    setNotice(els.benchNote, "Stopping…", false);
+  }
+
+  function median(a) {
+    if (!a.length) return null;
+    var s = a.slice().sort(function (x, y) { return x - y; });
+    var m = Math.floor(s.length / 2);
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+  }
+  function percentile(a, p) {
+    if (!a.length) return null;
+    var s = a.slice().sort(function (x, y) { return x - y; });
+    return s[Math.max(0, Math.ceil(p * s.length) - 1)];
+  }
+  function mean(a) { return a.length ? a.reduce(function (s, v) { return s + v; }, 0) / a.length : null; }
+
+  function angleBase(a) { return /^3\/4/.test(a) ? "3/4" : (/^profile/.test(a) ? "profile" : a); }
+  function angleSide(a) { return /left$/.test(a) ? "left" : (/right$/.test(a) ? "right" : ""); }
+  function confusionKind(t, p) {
+    if (!p) return "no valid answer";
+    var tb = angleBase(t), pb = angleBase(p), ts = angleSide(t), ps = angleSide(p);
+    if (tb === pb && ts && ps && ts !== ps) return "left/right swap";
+    if ((tb === "3/4" && pb === "profile") || (tb === "profile" && pb === "3/4")) return "3/4 vs profile";
+    if ((tb === "front" && pb === "back") || (tb === "back" && pb === "front")) return "front vs back";
+    if ((tb === "front" && pb === "3/4") || (tb === "3/4" && pb === "front")) return "front vs 3/4";
+    return "other";
+  }
+
+  function scoreBench(records) {
+    var by = {};
+    records.forEach(function (r) {
+      if (r.aborted) return;
+      (by[r.modelId] = by[r.modelId] || []).push(r);
+    });
+    var rows = Object.keys(by).map(function (id) {
+      var rs = by[id];
+      var n = rs.length, a = 0, f = 0, b = 0, fail = 0, ref = 0, pol = 0, ms = [], cr = [], cw = [], gfp = 0, hfp = 0, synthN = 0, estCost = false;
+      var kinds = {};
+      rs.forEach(function (r) {
+        var answered = r.ok && !r.parseFail;
+        if (!r.ok) { if (r.refused) ref++; else fail++; } else if (r.parseFail) fail++;
+        var aok = answered && r.predAngle === r.truthAngle;
+        var fok = answered && r.predFraming === r.truthFraming;
+        if (aok) a++;
+        if (fok) f++;
+        if (aok && fok) b++;
+        if (answered && !aok) { var k = confusionKind(r.truthAngle, r.predAngle); kinds[k] = (kinds[k] || 0) + 1; }
+        pol += r.pollen || 0;
+        if (r.pollenEstimated && r.ok) estCost = true;
+        if (answered) {
+          ms.push(r.ms);
+          if (r.confidence != null) (aok && fok ? cr : cw).push(r.confidence);
+          if (r.synthetic) { synthN++; if (r.glasses) gfp++; if (r.hat) hfp++; }
+        }
+      });
+      return {
+        modelId: id, n: n, angleOk: a, framingOk: f, bothOk: b,
+        angleAcc: n ? a / n : 0, framingAcc: n ? f / n : 0, bothAcc: n ? b / n : 0,
+        failures: fail, refusals: ref, failRate: n ? fail / n : 0, refusalRate: n ? ref / n : 0,
+        pollenTotal: pol, pollenPerImage: n ? pol / n : 0, costPerCorrect: b ? pol / b : Infinity, costEstimated: estCost,
+        medianMs: median(ms), p90Ms: percentile(ms, 0.9),
+        confRight: mean(cr), confWrong: mean(cw), nRight: cr.length, nWrong: cw.length,
+        glassesFP: synthN ? gfp / synthN : null, hatFP: synthN ? hfp / synthN : null, kinds: kinds
+      };
+    });
+    rows.sort(function (x, y) {
+      if (y.bothOk !== x.bothOk) return y.bothOk - x.bothOk;
+      if (x.costPerCorrect !== y.costPerCorrect) return x.costPerCorrect - y.costPerCorrect;
+      return (x.medianMs == null ? 1e12 : x.medianMs) - (y.medianMs == null ? 1e12 : y.medianMs);
+    });
+    return { rows: rows, recommended: rows.length && rows[0].bothOk > 0 ? rows[0] : null };
+  }
+
+  function pct(v) { return v == null ? "—" : Math.round(v * 1000) / 10 + "%"; }
+  function fmtMs(v) { return v == null ? "—" : Math.round(v) + " ms"; }
+  function fmtConf(v) { return v == null ? "—" : v.toFixed(2); }
+
+  function renderBench() {
+    var recs = benchState.records;
+    if (els.benchResults) els.benchResults.hidden = !recs.length || benchState.mode !== "bench";
+    if (!recs.length) return;
+    var sc = scoreBench(recs);
+    var rows = sc.rows;
+    var imgs = {};
+    recs.forEach(function (r) { imgs[r.imageId] = 1; });
+    var spent = recs.reduce(function (s, r) { return s + (r.pollen || 0); }, 0);
+    if (els.benchSummary) {
+      els.benchSummary.textContent = (benchState.fromSaved ? "Last saved run" + (benchState.finishedAt ? " (" + benchState.finishedAt.replace("T", " ").slice(0, 16) + " UTC)" : "") + ": " : "This run: ") +
+        rows.length + " models × " + Object.keys(imgs).length + " images (" + (benchState.source === "own" ? "your labeled photos" : "synthetic set") + "), " + recs.length + " calls, " + formatPollen(spent) + " pollen from usage.";
+    }
+    var head = "<thead><tr><th>#</th><th>Model</th><th>Angle</th><th>Framing</th><th>Both</th><th>Pollen / correct</th><th>Pollen / image</th><th>Median</th><th>p90</th><th>Fail</th><th>Refused</th><th>Conf. right / wrong</th><th>Glasses / hat false alarms</th><th></th></tr></thead>";
+    var body = rows.map(function (r, i) {
+      var best = sc.recommended && r.modelId === sc.recommended.modelId;
+      return "<tr class=\"" + (best ? "is-best" : "") + "\"><td>" + (i + 1) + "</td><td><code>" + escapeHtml(r.modelId) + "</code>" + (best ? "<span class=\"rec-badge\">recommended</span>" : "") + (r.modelId === getAnalyzeModel() ? "<span class=\"rec-badge\" style=\"background:#6b6250\">default</span>" : "") + "</td>" +
+        "<td>" + pct(r.angleAcc) + " <span class=\"muted\">(" + r.angleOk + "/" + r.n + ")</span></td><td>" + pct(r.framingAcc) + " <span class=\"muted\">(" + r.framingOk + "/" + r.n + ")</span></td><td><strong>" + pct(r.bothAcc) + "</strong> <span class=\"muted\">(" + r.bothOk + "/" + r.n + ")</span></td>" +
+        "<td>" + (r.costPerCorrect === Infinity ? "—" : formatPollen(r.costPerCorrect)) + "</td><td>" + formatPollen(r.pollenPerImage) + (r.costEstimated ? "*" : "") + "</td><td>" + fmtMs(r.medianMs) + "</td><td>" + fmtMs(r.p90Ms) + "</td>" +
+        "<td>" + pct(r.failRate) + "</td><td>" + pct(r.refusalRate) + "</td><td>" + fmtConf(r.confRight) + " / " + fmtConf(r.confWrong) + "</td><td>" + (r.glassesFP == null ? "—" : pct(r.glassesFP) + " / " + pct(r.hatFP)) + "</td>" +
+        "<td><button type=\"button\" class=\"btn btn-ghost btn-sm\" data-bench-default=\"" + escapeHtml(r.modelId) + "\">Use</button></td></tr>";
+    }).join("");
+    if (els.benchLeaderboard) els.benchLeaderboard.innerHTML = head + "<tbody>" + body + "</tbody>";
+    if (els.benchSetDefault) {
+      els.benchSetDefault.disabled = !sc.recommended;
+      els.benchSetDefault.textContent = sc.recommended ? "Set as default analysis model (" + sc.recommended.modelId + ")" : "Set as default analysis model";
+    }
+    if (els.benchExportJson) els.benchExportJson.disabled = !recs.length;
+    if (els.benchExportCsv) els.benchExportCsv.disabled = !recs.length;
+    if (els.benchMatrixModel) {
+      var cur = els.benchMatrixModel.value;
+      els.benchMatrixModel.innerHTML = "<option value=\"__all__\">All models combined</option>" + rows.map(function (r) { return "<option value=\"" + escapeHtml(r.modelId) + "\">" + escapeHtml(r.modelId) + "</option>"; }).join("");
+      var want = cur && (cur === "__all__" || rows.some(function (r) { return r.modelId === cur; })) ? cur : (sc.recommended ? sc.recommended.modelId : "__all__");
+      els.benchMatrixModel.value = want;
+    }
+    renderBenchMatrix();
+    renderBenchHighlights(sc);
+  }
+
+  function renderBenchMatrix() {
+    if (!els.benchMatrix) return;
+    var sel = (els.benchMatrixModel && els.benchMatrixModel.value) || "__all__";
+    var recs = benchState.records.filter(function (r) { return !r.aborted && r.ok && !r.parseFail && (sel === "__all__" || r.modelId === sel); });
+    var truths = ANGLE_CLASSES.filter(function (c) { return benchState.records.some(function (r) { return r.truthAngle === c; }); });
+    var cols = ANGLE_CLASSES.concat(["other/none"]);
+    var m = {};
+    recs.forEach(function (r) {
+      var p = ANGLE_CLASSES.indexOf(r.predAngle) >= 0 ? r.predAngle : "other/none";
+      m[r.truthAngle + "|" + p] = (m[r.truthAngle + "|" + p] || 0) + 1;
+    });
+    var html = "<table class=\"confusion\"><thead><tr><th>true ↓ / said →</th>" + cols.map(function (c) { return "<th>" + escapeHtml(c) + "</th>"; }).join("") + "<th>failed</th></tr></thead><tbody>";
+    truths.forEach(function (t) {
+      var failed = benchState.records.filter(function (r) { return !r.aborted && r.truthAngle === t && (sel === "__all__" || r.modelId === sel) && (!r.ok || r.parseFail); }).length;
+      html += "<tr><th class=\"row-h\">" + escapeHtml(t) + "</th>" + cols.map(function (c) {
+        var v = m[t + "|" + c] || 0;
+        return "<td class=\"" + (v === 0 ? "zero" : (t === c ? "ok" : "bad")) + "\">" + v + "</td>";
+      }).join("") + "<td class=\"" + (failed ? "bad" : "zero") + "\">" + failed + "</td></tr>";
+    });
+    els.benchMatrix.innerHTML = html + "</tbody></table>";
+  }
+
+  function renderBenchHighlights(sc) {
+    if (!els.benchHighlights) return;
+    var items = [];
+    var ang = {}, frm = {};
+    benchState.records.forEach(function (r) {
+      if (r.aborted || !r.ok || r.parseFail) return;
+      if (r.predAngle !== r.truthAngle) { var k = r.truthAngle + " → " + (r.predAngle || "(none)"); ang[k] = ang[k] || { n: 0, t: r.truthAngle, p: r.predAngle, models: {} }; ang[k].n++; ang[k].models[r.modelId] = (ang[k].models[r.modelId] || 0) + 1; }
+      if (r.predFraming !== r.truthFraming) { var k2 = r.truthFraming + " → " + (r.predFraming || "(none)"); frm[k2] = frm[k2] || { n: 0, models: {} }; frm[k2].n++; frm[k2].models[r.modelId] = (frm[k2].models[r.modelId] || 0) + 1; }
+    });
+    function top(obj, n) { return Object.keys(obj).map(function (k) { return { k: k, v: obj[k] }; }).sort(function (a, b) { return b.v.n - a.v.n; }).slice(0, n); }
+    function who(models) { return Object.keys(models).map(function (id) { return id.replace(/^[^/]+\//, "") + " ×" + models[id]; }).join(", "); }
+    top(ang, 6).forEach(function (e) {
+      items.push("<li><strong>Angle:</strong> " + escapeHtml(e.k) + " — " + e.v.n + " time" + (e.v.n === 1 ? "" : "s") + " <span class=\"muted\">(" + escapeHtml(confusionKind(e.v.t, e.v.p)) + "; " + escapeHtml(who(e.v.models)) + ")</span></li>");
+    });
+    top(frm, 5).forEach(function (e) {
+      items.push("<li><strong>Framing:</strong> " + escapeHtml(e.k) + " — " + e.v.n + " time" + (e.v.n === 1 ? "" : "s") + " <span class=\"muted\">(" + escapeHtml(who(e.v.models)) + ")</span></li>");
+    });
+    sc.rows.forEach(function (r) {
+      var ks = Object.keys(r.kinds);
+      if (ks.length) items.push("<li><code>" + escapeHtml(r.modelId) + "</code> wrong-angle kinds: " + ks.map(function (k) { return escapeHtml(k) + " ×" + r.kinds[k]; }).join(", ") + "</li>");
+    });
+    els.benchHighlights.innerHTML = items.join("") || "<li class=\"muted\">No angle or framing mistakes in this run.</li>";
+  }
+
+  function benchLeaderboardPlain() {
+    return scoreBench(benchState.records).rows.map(function (r) {
+      var o = {}; Object.keys(r).forEach(function (k) { o[k] = (r[k] === Infinity ? null : r[k]); }); return o;
+    });
+  }
+
+  function saveBench() {
+    try {
+      var slim = benchState.records.map(function (r) { var c = {}; Object.keys(r).forEach(function (k) { c[k] = r[k]; }); return c; });
+      localStorage.setItem(BENCH_STORE, JSON.stringify({ version: VERSION, startedAt: benchState.startedAt, finishedAt: benchState.finishedAt, source: benchState.source, setCount: benchState.setCount, stopped: benchState.stopped, records: slim }));
+    } catch (e) { lg("error", "bench", "Could not save the last run: " + e.message); }
+  }
+
+  function loadSavedBench() {
+    if (benchState.records.length) return;
+    try {
+      var s = JSON.parse(localStorage.getItem(BENCH_STORE) || "null");
+      if (s && Array.isArray(s.records) && s.records.length) {
+        benchState.records = s.records;
+        benchState.source = s.source === "own" ? "own" : "synthetic";
+        benchState.startedAt = s.startedAt || "";
+        benchState.finishedAt = s.finishedAt || "";
+        benchState.setCount = s.setCount || 0;
+        benchState.fromSaved = true;
+        benchState.total = s.records.length; benchState.done = s.records.length;
+        if (els.benchSource) {
+          Array.prototype.forEach.call(document.querySelectorAll('input[name="bench-source"]'), function (el) { el.checked = el.value === benchState.source; });
+        }
+      }
+    } catch (e) {}
+  }
+
+  function exportBenchJson() {
+    var doc = { app: "Character Reference Studio", version: VERSION, exportedAt: new Date().toISOString(), source: benchState.source, startedAt: benchState.startedAt, finishedAt: benchState.finishedAt,
+      rule: "highest both-correct accuracy; ties broken by cost per correct, then median latency", leaderboard: benchLeaderboardPlain(), records: benchState.records };
+    downloadBlob(new Blob([JSON.stringify(doc, null, 2)], { type: "application/json" }), "crs-benchmark.json");
+    lg("info", "bench", "Exported benchmark JSON (" + benchState.records.length + " calls).");
+  }
+
+  function csvCell(v) {
+    var s = v == null ? "" : String(v);
+    return /[",\n]/.test(s) ? "\"" + s.replace(/"/g, "\"\"") + "\"" : s;
+  }
+
+  function exportBenchCsv() {
+    var cols = ["modelId", "imageId", "truthAngle", "predAngle", "truthFraming", "predFraming", "confidence", "glasses", "hat", "hands", "ms", "status", "ok", "refused", "parseFail", "pollen", "pollenEstimated", "error"];
+    var lines = [cols.join(",")].concat(benchState.records.filter(function (r) { return !r.aborted; }).map(function (r) {
+      return cols.map(function (c) { return csvCell(r[c]); }).join(",");
+    }));
+    downloadBlob(new Blob([lines.join("\n") + "\n"], { type: "text/csv" }), "crs-benchmark.csv");
+    lg("info", "bench", "Exported benchmark CSV (" + (lines.length - 1) + " rows).");
+  }
+
   function openRecognitionTest() {
+    loadSavedBench();
+    setRecogMode(benchState.mode || "single");
     fillRecogExisting();
     updateRecogDefaultLabel();
     updateAnalyzeCostHint();
@@ -1738,10 +2250,50 @@
     if (els.analyzeApprove) els.analyzeApprove.disabled = false;
     setNotice(els.analyzeNote, "", false);
     updateAnalyzeCostHint();
+    paintRuleForm();
+    if (!recogState.catalog.length) loadVisionCatalog().catch(function () {});
     if (els.identityLine) {
       if (state.identity) { els.identityLine.hidden = false; els.identityLine.textContent = "Identity: " + state.identity; }
       else els.identityLine.hidden = true;
     }
+  }
+
+  function decideAnalysis(photo, res, rule, primary) {
+    var cands = [{ id: primary, row: res.first }];
+    if (res.second) cands.push({ id: rule.secondModel, row: res.second });
+    var spent = cands.reduce(function (s, c) { return s + ((c.row.ok && c.row.cost) ? c.row.cost.pollen : 0); }, 0);
+    var usable = cands.filter(function (c) { return c.row.ok && c.row.parsed; });
+    if (!usable.length) {
+      photo.analysis = { shotId: shotFromTags(photo), caption: photo.notes || "", tags: [], approved: false, rawOk: false, needsCheck: true, angle: "", framing: "", modelId: primary, occlusions: parseOcclusions({}) };
+      var err = (res.first && res.first.error) || "No usable answer.";
+      lg("error", "analyze", photo.origName + ": no usable answer from " + cands.map(function (c) { return c.id; }).join(" + ") + " (" + err + ").");
+      paintAnalyzeForm(photo);
+      if (els.analyzeResult) { els.analyzeResult.hidden = false; els.analyzeResult.classList.add("needs-check"); }
+      setNotice(els.analyzeNote, "Needs your check — " + err + " Choose angle and framing yourself, then Approve.", true);
+      return;
+    }
+    var best = null;
+    usable.forEach(function (c) {
+      var cf = typeof c.row.parsed.confidence === "number" ? c.row.parsed.confidence : -1;
+      if (!best || cf > best.cf) best = { c: c, cf: cf };
+    });
+    var agreed = usable.length === 2 && usable[0].row.parsed.angle === usable[1].row.parsed.angle && usable[0].row.parsed.framing === usable[1].row.parsed.framing &&
+      ANGLE_CLASSES.indexOf(usable[0].row.parsed.angle) >= 0 && FRAMING_CLASSES.indexOf(usable[0].row.parsed.framing) >= 0;
+    var needs = agreed ? false : isLowConfidence(best.c.row, rule);
+    applyParsedAnalysis(photo, best.c.row.parsed, {
+      needsCheck: needs, modelId: best.c.id,
+      secondOpinion: res.second ? { modelId: rule.secondModel, agreed: agreed, angle: res.second.parsed && res.second.parsed.angle, framing: res.second.parsed && res.second.parsed.framing, confidence: res.second.parsed && res.second.parsed.confidence } : null
+    });
+    var pc = typeof best.c.row.parsed.confidence === "number" ? Math.round(best.c.row.parsed.confidence * 100) + "%" : "unknown";
+    lg("info", "analyze", photo.origName + ": " + best.c.id + " said " + photo.analysis.angle + " / " + photo.analysis.framing + " at confidence " + pc + (res.second ? (agreed ? "; second opinion agreed" : "; second opinion " + (best.c.id === rule.secondModel ? "was more confident" : "disagreed")) : "") + (needs ? " → needs your check (chips not filled)" : " → chips filled") + ". cost=" + formatPollen(spent) + " pollen.");
+    paintAnalyzeForm(photo);
+    if (els.analyzeResult) { els.analyzeResult.hidden = false; els.analyzeResult.classList.toggle("needs-check", needs); }
+    if (needs) {
+      setNotice(els.analyzeNote, "Needs your check — " + best.c.id + " said " + (photo.analysis.angle || "?") + " / " + (photo.analysis.framing || "?") + " at " + pc + " confidence, below your " + Math.round(rule.threshold * 100) + "% rule" + (res.second ? " (second opinion did not settle it)" : "") + ". Your chips were not filled. Choose angle and framing yourself, then Approve.", true);
+    } else {
+      setNotice(els.analyzeNote, "Analysis ready from " + best.c.id + " (" + pc + " confidence" + (agreed ? ", second opinion agreed" : "") + "). Approve or edit, then continue.", false);
+    }
+    showToast(needs ? "Needs your check: " + photo.name : "Analysis ready for " + photo.name + ".");
   }
 
   function analyzeCurrent() {
@@ -1753,72 +2305,32 @@
     els.analyzeBtn.disabled = true;
     els.analyzeBtn.classList.add("spin");
     setNotice(els.analyzeNote, "Analyzing this image…", false);
-
-    var analyzeModel = getAnalyzeModel();
-    var usePreview = file.size > ANALYZE_PREVIEW_BYTES || Math.max(photo.sendWidth || photo.width || 0, photo.sendHeight || photo.height || 0) > ANALYZE_PREVIEW_DIM;
-    var ready = usePreview
-      ? CRSUtil.makeThumb(file, { maxDim: ANALYZE_PREVIEW_DIM }).then(function (t) {
-          lg("info", "analyze", "analysis preview only — sending a " + t.width + "x" + t.height + " / " + t.blob.size + " byte JPEG preview to " + analyzeModel + " for " + photo.origName + ". The Flux send file is unchanged (" + file.type + ", " + file.size + " bytes).");
-          return new File([t.blob], "analysis-preview-only.jpg", { type: "image/jpeg" });
-        })
-      : Promise.resolve(file).then(function (f) {
-          lg("info", "analyze", "Sending the full " + (f.type || "image") + " (" + f.size + " bytes) to " + analyzeModel + " for " + photo.origName + ". Not a downscaled Flux copy.");
-          return f;
-        });
-
-    var ctrl = new AbortController();
-    var timer = setTimeout(function () { ctrl.abort(); }, 90000);
-    var t0 = Date.now();
-    return ready.then(function (imgFile) {
-      return fileToDataUrl(imgFile).then(function (dataUrl) {
-        var body = {
-          model: analyzeModel,
-          messages: [
-            { role: "system", content: analyzePrompt() },
-            { role: "user", content: [
-              { type: "text", text: "Analyze this single reference photo. Name: " + (photo.name || photo.origName) + ". User tags: angle=" + (photo.angle || "unset") + ", framing=" + (photo.framing || "unset") + ", notes=" + (photo.notes || "none") + "." },
-              { type: "image_url", image_url: { url: dataUrl } }
-            ] }
-          ],
-          temperature: 0.1
-        };
-        return postJson(ANALYZE_PATH, body, currentKey(), ctrl.signal).then(function (res) {
-          return res.text().then(function (text) {
-            var json = null;
-            try { json = JSON.parse(text); } catch (e) { json = null; }
-            var ms = Date.now() - t0;
-            var excerpt = (text || "").slice(0, 200);
-            lg(res.ok ? "info" : "error", "analyze",
-              photo.origName + " HTTP " + res.status + " in " + ms + " ms. " + (res.ok ? "OK" : "Excerpt: " + excerpt) + (usageFromHeaders(res.headers) ? " usage=" + usageFromHeaders(res.headers) : ""));
-            if (!res.ok) throw new Error(parseApiError(res.status, text, json));
-            var content = json && json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
-            var parsed = parseModelJson(content) || {};
-            var usage = json && json.usage;
-            var cost = estimateModelCost(recogState.byId[analyzeModel], usage);
-            lg("info", "analyze", analyzeModel + " parsed analysis for " + photo.origName + ". cost=" + formatPollen(cost.pollen) + (cost.estimated ? " (estimate)" : " pollen") + ".");
-            applyParsedAnalysis(photo, parsed);
-            photo.analysis.approved = false;
-            paintAnalyzeForm(photo);
-            if (els.analyzeResult) els.analyzeResult.hidden = false;
-            setNotice(els.analyzeNote, "Analysis ready from " + analyzeModel + ". Approve or edit, then continue.", false);
-            showToast("Analysis ready for " + photo.name + ".");
-            return photo;
-          });
+    var primary = getAnalyzeModel();
+    var rule = getDecisionRule();
+    return prepareVisionFile(file, photo.sendWidth || photo.width, photo.sendHeight || photo.height, "analyze").then(function (prep) {
+      return fileToDataUrl(prep.file).then(function (dataUrl) {
+        return runOneRecogModel(primary, dataUrl, prep.file, { text: BENCH_NEUTRAL_TEXT, event: "analyze" }).then(function (first) {
+          if (isLowConfidence(first, rule) && rule.secondOpinion && rule.secondModel && rule.secondModel !== primary) {
+            lg("info", "analyze", "Low confidence from " + primary + "; asking " + rule.secondModel + " for a second opinion.");
+            setNotice(els.analyzeNote, "Low confidence from " + primary + ". Asking " + rule.secondModel + " for a second opinion…", false);
+            return runOneRecogModel(rule.secondModel, dataUrl, prep.file, { text: BENCH_NEUTRAL_TEXT, event: "analyze" }).then(function (second) { return { first: first, second: second }; });
+          }
+          return { first: first, second: null };
         });
       });
+    }).then(function (res) {
+      decideAnalysis(photo, res, rule, primary);
     }).catch(function (err) {
-      var msg = (err && err.name === "AbortError") ? "Timed out." : ((err && err.message) || "Analysis failed.");
+      var msg = (err && err.message) || "Analysis failed.";
       lg("error", "analyze", photo.origName + " failed: " + msg);
       if (!photo.analysis) {
-        photo.analysis = { shotId: shotFromTags(photo), caption: photo.notes || "", tags: [], approved: false, rawOk: false };
-        if (els.analyzeShot) els.analyzeShot.value = photo.analysis.shotId;
-        if (els.analyzeCaption) els.analyzeCaption.value = photo.analysis.caption;
+        photo.analysis = { shotId: shotFromTags(photo), caption: photo.notes || "", tags: [], approved: false, rawOk: false, needsCheck: true, occlusions: parseOcclusions({}) };
+        paintAnalyzeForm(photo);
         if (els.analyzeResult) els.analyzeResult.hidden = false;
       }
       setNotice(els.analyzeNote, msg + " You can still set the tags yourself and Approve.", true);
       showToast(msg);
     }).then(function () {
-      clearTimeout(timer);
       els.analyzeBtn.disabled = false;
       els.analyzeBtn.classList.remove("spin");
       render();
@@ -1860,7 +2372,13 @@
   function approveCurrent() {
     var photo = currentAnalyzePhoto();
     if (!photo) return;
+    if (photo.analysis && photo.analysis.needsCheck && ((els.analyzeAngle && !els.analyzeAngle.value) || (els.analyzeFraming && !els.analyzeFraming.value))) {
+      setNotice(els.analyzeNote, "Needs your check: choose both an angle and a framing before you Approve.", true);
+      showToast("Choose angle and framing first.");
+      return;
+    }
     readAnalyzeForm(photo);
+    if (photo.analysis.needsCheck) { photo.analysis.needsCheck = false; photo.analysis.userConfirmed = true; }
     photo.analysis.approved = true;
     if (!photo.angle && photo.analysis.angle) photo.angle = String(photo.analysis.angle).toLowerCase();
     if (!photo.framing && photo.analysis.framing) photo.framing = String(photo.analysis.framing).toLowerCase();
@@ -1878,11 +2396,12 @@
   function coverageScore(photo) {
     var shot = (photo.analysis && photo.analysis.shotId) || shotFromTags(photo);
     var score = 0;
-    if (shot === "front-close" || photo.framing === "close-up") score += 6;
-    if (shot === "full-body" || photo.framing === "full body") score += 6;
-    if (shot === "three-quarter" || photo.angle === "3/4") score += 4;
-    if (shot === "profile" || photo.angle === "profile") score += 4;
-    if (shot === "back" || photo.angle === "back") score += 3;
+    var pa = String(photo.angle || ""), pf = String(photo.framing || "");
+    if (shot === "front-close" || /close-up/.test(pf)) score += 6;
+    if (shot === "full-body" || pf === "full body") score += 6;
+    if (shot === "three-quarter" || /3\/4/.test(pa)) score += 4;
+    if (shot === "profile" || /profile/.test(pa)) score += 4;
+    if (shot === "back" || pa === "back") score += 3;
     if (photo.sendWidth && photo.sendHeight) score += Math.min(3, Math.log2(Math.max(1, photo.sendWidth * photo.sendHeight)) - 16);
     return { shot: shot, score: score, photo: photo };
   }
@@ -2516,6 +3035,7 @@
     var p = currentReviewPhoto();
     if (!p) return;
     p.angle = btn.getAttribute("data-chip");
+    p.userAngle = p.angle;
     renderChips(els.angleChips, ANGLE_CHIPS, p.angle);
   });
   if (els.framingChips) els.framingChips.addEventListener("click", function (e) {
@@ -2524,6 +3044,7 @@
     var p = currentReviewPhoto();
     if (!p) return;
     p.framing = btn.getAttribute("data-chip");
+    p.userFraming = p.framing;
     renderChips(els.framingChips, FRAMING_CHIPS, p.framing);
   });
   if (els.cropBox) els.cropBox.addEventListener("pointerdown", onCropPointerDown);
@@ -2560,6 +3081,28 @@
   if (els.recogSearch) els.recogSearch.addEventListener("input", renderRecogModelList);
   if (els.recogModelList) els.recogModelList.addEventListener("change", function () { recogState._userTouched = true; });
   if (els.recogRun) els.recogRun.addEventListener("click", runRecognitionTest);
+  if (els.recogModeSingle) els.recogModeSingle.addEventListener("click", function () { setRecogMode("single"); });
+  if (els.recogModeBench) els.recogModeBench.addEventListener("click", function () { setRecogMode("bench"); });
+  Array.prototype.forEach.call(document.querySelectorAll('input[name="bench-source"]'), function (el) {
+    el.addEventListener("change", function () { if (el.checked) { benchState.source = el.value; refreshBenchSource(); } });
+  });
+  if (els.recogModelList) els.recogModelList.addEventListener("change", function () { if (els.benchEstimate) els.benchEstimate.textContent = benchEstimateText(); });
+  if (els.benchRun) els.benchRun.addEventListener("click", runBenchmark);
+  if (els.benchStop) els.benchStop.addEventListener("click", stopBenchmark);
+  if (els.benchSetDefault) els.benchSetDefault.addEventListener("click", function () {
+    var sc = scoreBench(benchState.records);
+    if (sc.recommended && setAnalyzeModel(sc.recommended.modelId)) renderBench();
+  });
+  if (els.benchLeaderboard) els.benchLeaderboard.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-bench-default]");
+    if (b && setAnalyzeModel(b.getAttribute("data-bench-default"))) renderBench();
+  });
+  if (els.benchMatrixModel) els.benchMatrixModel.addEventListener("change", renderBenchMatrix);
+  if (els.benchExportJson) els.benchExportJson.addEventListener("click", exportBenchJson);
+  if (els.benchExportCsv) els.benchExportCsv.addEventListener("click", exportBenchCsv);
+  ["ruleThreshold", "ruleSecond", "ruleSecondModel"].forEach(function (k) {
+    if (els[k]) els[k].addEventListener("change", readRuleForm);
+  });
   if (els.recogResetDefault) els.recogResetDefault.addEventListener("click", resetAnalyzeModel);
   if (els.recogResultsGrid) els.recogResultsGrid.addEventListener("click", function (e) {
     var correct = e.target.closest("[data-recog-correct]");
@@ -2716,6 +3259,14 @@
     getAnalyzeModel: getAnalyzeModel,
     setAnalyzeModel: setAnalyzeModel,
     runRecognitionTest: runRecognitionTest,
+    runBenchmark: runBenchmark,
+    stopBenchmark: stopBenchmark,
+    setRecogMode: setRecogMode,
+    scoreBench: function () { return scoreBench(benchState.records); },
+    getBench: function () { return { records: benchState.records, source: benchState.source, running: benchState.running, startedAt: benchState.startedAt, finishedAt: benchState.finishedAt }; },
+    getDecisionRule: getDecisionRule,
+    isLowConfidence: isLowConfidence,
+    decideAnalysis: decideAnalysis,
     getRecogState: function () {
       return {
         fileName: recogState.fileName,
