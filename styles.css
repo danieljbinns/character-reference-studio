@@ -917,6 +917,15 @@ main { max-width: 1100px; margin: 0 auto; padding: 18px clamp(16px, 4vw, 40px) 4
   .norm-settings { grid-template-columns: 1fr; }
 }
 .norm-settings h3 { grid-column: 1 / -1; margin: 0; }
+.norm-consent, .norm-other, #norm-settings-note { grid-column: 1 / -1; }
+.norm-consent {
+  border: 1px solid #d8c9ae;
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: #fff;
+}
+.norm-consent .check-row { align-items: flex-start; font-weight: 600; }
+.norm-other .field { margin: 0; }
 .small { font-size: 0.85rem; }
 
 .stages-extra {

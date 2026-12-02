@@ -1,10 +1,10 @@
-/* Character Reference Studio v3.2.0
+/* Character Reference Studio v3.3.0
    Sequential review, per-image analysis, recognition test + benchmark, select-5, full-quality refs to Flux.
    Never logs secret keys. */
 (function () {
   "use strict";
 
-  var VERSION = "3.2.0";
+  var VERSION = "3.3.0";
   var MAX_REFS = 5;
   var GOAL = 5;
   var KLEIN_COST = 0.005;
@@ -43,6 +43,17 @@
   var CLOTHING_PROMPT = {
     "jeans-white-tee": "wearing blue jeans and a plain white t-shirt"
   };
+  var BODY_REF_CLOTHING = {
+    "basic-underwear": true,
+    "yoga-briefs-sports-bra": true,
+    "other": true
+  };
+  var BODY_REF_STYLE = "This is a neutral catalog or fitness-reference photograph for body-shape and character consistency, not a fashion, glamour, or intimate image. Pose: neutral standing A-pose or relaxed standing. Neutral expression. Even, soft studio lighting. Opaque, full-coverage garments only. No lingerie, no lace, no sheer or see-through fabric, no suggestive or sexualized pose or styling.";
+  var CLOTHING_BODY_PROMPT = {
+    "basic-underwear": "The person is wearing plain, opaque, full-coverage everyday underwear in a neutral color: fitted boxer-briefs or briefs, or for a woman a plain opaque full-coverage bra and briefs. Not lingerie. No lace, no sheer fabric, no thong.",
+    "yoga-briefs-sports-bra": "The person is wearing a plain, opaque, full-coverage athletic sports bra and fitted yoga shorts or yoga briefs in a neutral color. Athletic / fitness-reference clothing only. No lingerie, no lace, no sheer fabric, no revealing cut."
+  };
+  var NUDE_GUARD_RE = /\b(nude|nudity|nudist|naked|topless|shirtless|bottomless|unclothed|undressed|nude-?edit)\b|see[\s-]?through|\bno\s+clothes\b|\bno\s+clothing\b|without\s+clothes|without\s+clothing|wearing\s+nothing|nothing\s+on\b|in\s+the\s+nude|birthday\s+suit/i;
 
   var SHOTS = [
     { id: "front-close", label: "Front close-up", framing: "Head and shoulders, facing camera", group: "front" },
@@ -90,7 +101,7 @@
       "recog-hide-down", "recog-search", "recog-model-list", "recog-catalog-meta", "recog-default", "recog-default-id",
       "recog-run", "recog-reset-default", "recog-mode-single", "recog-mode-bench", "recog-single-run", "bench-source", "bench-synth-n", "bench-own-n", "bench-source-hint", "bench-concurrency", "bench-estimate", "bench-run", "bench-stop", "bench-progress", "bench-note", "bench-results", "bench-summary", "bench-leaderboard", "bench-set-default", "bench-export-json", "bench-export-csv", "bench-matrix-model", "bench-matrix", "bench-highlights", "rule-threshold", "rule-second", "rule-second-model", "rule-models", "recog-note", "recog-results", "recog-results-summary", "recog-results-grid",
       "select-hint", "select-grid", "confirm-select",
-      "norm-background", "norm-clothing",
+      "norm-background", "norm-clothing", "norm-other-box", "norm-clothing-other", "norm-other-hint", "norm-body-consent-box", "norm-body-consent", "norm-body-consent-hint",
       "goal-fill", "goal-count", "goal-slots", "gen-shot", "gen-next-hint", "provider-row",
       "cost-estimate", "manual-box", "manual-prompt", "copy-prompt-btn", "manual-upload",
       "generate-btn", "run-all-btn", "gen-notice", "results-empty", "results",
@@ -134,6 +145,8 @@
       providerId: "pollinations",
       normBackground: "grey-seamless",
       normClothing: "jeans-white-tee",
+      normClothingOther: "",
+      normBodyConsent: false,
       results: [],
       log: [],
       liveLog: []
@@ -181,6 +194,8 @@
       providerId: state.providerId,
       normBackground: state.normBackground,
       normClothing: state.normClothing,
+      normClothingOther: state.normClothingOther,
+      normBodyConsent: !!state.normBodyConsent,
       photos: state.photos.map(function (p) {
         var copy = {};
         Object.keys(p).forEach(function (k) {
@@ -2213,6 +2228,15 @@
     return "HTTP " + status + (msg ? ": " + msg : "");
   }
 
+  function parseGenerateError(status, text, json) {
+    var msg = (json && (json.error && (json.error.message || json.error.code) || json.message)) || "";
+    if (!msg) msg = (text || "").slice(0, 240);
+    if (status === 422 || /content safety|content_policy|not allowed by our content safety|content filter/i.test(msg)) {
+      return "The image service blocked this request (content filter, HTTP " + status + "). The prompt was not retried or reworded. You can switch back to blue jeans and a plain white t-shirt, or try a different shot.";
+    }
+    return "HTTP " + status + (msg ? ": " + msg : "");
+  }
+
   function postJson(path, body, key, signal) {
     return fetch(GEN_URL + path, {
       method: "POST",
@@ -2466,7 +2490,54 @@
     return BG_PROMPT[state.normBackground] || BG_PROMPT["grey-seamless"];
   }
 
+  function isBodyRefClothing(id) {
+    return !!BODY_REF_CLOTHING[id || state.normClothing];
+  }
+
+  function clothingConsentOk() {
+    return !isBodyRefClothing() || !!state.normBodyConsent;
+  }
+
+  function otherClothingText() {
+    return String(state.normClothingOther || "").replace(/\s+/g, " ").trim();
+  }
+
+  function clothingGuardMessage(text) {
+    var t = String(text || "");
+    if (NUDE_GUARD_RE.test(t)) {
+      return "Nude edits of real people aren’t supported. Describe opaque, everyday or athletic clothing instead.";
+    }
+    return "";
+  }
+
+  function clothingReadyMessage() {
+    if (isBodyRefClothing() && !state.normBodyConsent) {
+      return "Check the consent box to use this outfit. Generate stays off until you do.";
+    }
+    if (state.normClothing === "other") {
+      var desc = otherClothingText();
+      if (!desc) return "Describe the clothing first.";
+      var blocked = clothingGuardMessage(desc);
+      if (blocked) return blocked;
+    }
+    return "";
+  }
+
   function clothingPhrase() {
+    if (state.normClothing === "basic-underwear" || state.normClothing === "yoga-briefs-sports-bra") {
+      return CLOTHING_BODY_PROMPT[state.normClothing];
+    }
+    if (state.normClothing === "other") {
+      var desc = otherClothingText() || "the described garments";
+      return BODY_REF_STYLE + " The person is wearing " + desc + ". Fully clothed in the described garments, opaque.";
+    }
+    return CLOTHING_PROMPT[state.normClothing] || CLOTHING_PROMPT["jeans-white-tee"];
+  }
+
+  function clothingCaptionPhrase() {
+    if (state.normClothing === "basic-underwear") return "basic underwear, opaque full-coverage";
+    if (state.normClothing === "yoga-briefs-sports-bra") return "yoga briefs and sports bra, opaque athletic";
+    if (state.normClothing === "other") return otherClothingText() || "described clothing";
     return CLOTHING_PROMPT[state.normClothing] || CLOTHING_PROMPT["jeans-white-tee"];
   }
 
@@ -2474,15 +2545,25 @@
     var s = shot || SHOTS[0];
     var who = identity ? "Keep this identity: " + identity + "." : "Keep the same person’s identity, face, hair, skin, and body as in the reference photos.";
     var cls = classWord ? " The subject is a " + classWord + "." : "";
-    return [
+    var lines = [
       "Photograph of the same " + (classWord || "person") + " as in the reference images.",
-      "Exact framing: " + s.label + " (" + s.framing + ").",
-      "The person is " + clothingPhrase() + ".",
-      "Background: " + backgroundPhrase() + ".",
-      "Even, soft studio lighting. Photorealistic. No text, no watermark, no logo.",
-      who + cls,
-      "Use the same standard clothing and background in this shot so the set is comparable. Do not change identity, age, or facial features. Use only the attached original references, not any earlier generation."
-    ].join(" ");
+      "Exact framing: " + s.label + " (" + s.framing + ")."
+    ];
+    if (isBodyRefClothing()) {
+      lines.push(BODY_REF_STYLE);
+      if (state.normClothing === "other") {
+        lines.push("The person is wearing " + (otherClothingText() || "the described garments") + ". Fully clothed in the described garments, opaque.");
+      } else {
+        lines.push(CLOTHING_BODY_PROMPT[state.normClothing]);
+      }
+    } else {
+      lines.push("The person is " + clothingPhrase() + ".");
+    }
+    lines.push("Background: " + backgroundPhrase() + ".");
+    lines.push("Even, soft studio lighting. Photorealistic. No text, no watermark, no logo.");
+    lines.push(who + cls);
+    lines.push("Use the same standard clothing and background in this shot so the set is comparable. Do not change identity, age, or facial features. Use only the attached original references, not any earlier generation.");
+    return lines.join(" ");
   }
 
   function buildManualPrompt(shot) {
@@ -2493,7 +2574,7 @@
       "Instructions:",
       "- Attach the full-quality reference photo(s) only, in their original file types. Do not attach earlier generated outputs or downscaled previews.",
       "- Ask for a single " + s.label + " with " + s.framing.toLowerCase() + " framing.",
-      "- Keep the standard clothing (blue jeans and a plain white t-shirt) and the plain light grey studio seamless background.",
+      "- Keep the same clothing and the plain light grey studio seamless background described above.",
       "- When the image is ready, upload it back into Character Reference Studio."
     ].join("\n");
   }
@@ -2533,13 +2614,20 @@
 
   function defaultCaption(shot) {
     var s = shot || SHOTS[0];
-    var bits = [state.trigger, state.classWord, s.label.toLowerCase(), clothingPhrase(), backgroundPhrase()].filter(Boolean);
+    var bits = [state.trigger, state.classWord, s.label.toLowerCase(), clothingCaptionPhrase(), backgroundPhrase()].filter(Boolean);
     return bits.join(", ");
   }
 
   function generateOne(shotId, existing) {
     var shot = shotById(shotId) || SHOTS[0];
     var provider = providerById("pollinations");
+    var blocked = clothingReadyMessage();
+    if (blocked) {
+      setNotice(els.genNotice, blocked, true);
+      showToast(blocked);
+      lg("info", "generate", "Generate blocked: " + blocked);
+      return Promise.resolve(null);
+    }
     if (!requireKey()) return Promise.resolve(null);
     var refs = selectedRefPhotos();
     var files = refs.map(sendFile).filter(Boolean);
@@ -2594,10 +2682,12 @@
         try { json = JSON.parse(text); } catch (e) { json = null; }
         var ms = Date.now() - t0;
         var excerpt = (text || "").slice(0, 180);
+        var filterHit = !res.ok && (res.status === 422 || /content safety|content_policy|not allowed by our content safety|content filter/i.test(excerpt));
         lg(res.ok ? "info" : "error", "generate",
-          shot.label + " HTTP " + res.status + " in " + ms + " ms, est. " + KLEIN_COST + " pollen. " + (res.ok ? "Image received." : "Excerpt: " + excerpt),
-          { status: res.status, ms: ms, cost: KLEIN_COST, seed: seed, refBytes: refBytes, refs: lastGenerateRefs });
-        if (!res.ok) throw new Error(parseApiError(res.status, text, json));
+          shot.label + " HTTP " + res.status + " in " + ms + " ms, est. " + KLEIN_COST + " pollen. " +
+          (res.ok ? "Image received." : (filterHit ? "Content filter blocked the request. The prompt was not retried or reworded. " : "") + "Excerpt: " + excerpt),
+          { status: res.status, ms: ms, cost: KLEIN_COST, seed: seed, refBytes: refBytes, refs: lastGenerateRefs, contentFilter: !!filterHit });
+        if (!res.ok) throw new Error(parseGenerateError(res.status, text, json));
         var img = extractImageFromEdit(json);
         if (!img) throw new Error("The model returned no image.");
         result.dataUrl = img.dataUrl;
@@ -2771,10 +2861,27 @@
       var bytes = refs.reduce(function (n, p) { return n + (sendFile(p) && sendFile(p).size || p.sendSize || 0); }, 0);
       els.costEstimate.textContent = "Pollinations Klein: about " + KLEIN_COST + " pollen per image. " + refs.length + " full-quality ref(s), " + (window.CRSUtil ? CRSUtil.formatMb(bytes) : (bytes + " B")) + " total. Run all remaining stops once five are accepted.";
     }
-    if (els.generateBtn) els.generateBtn.disabled = acceptedResults().length >= GOAL;
-    if (els.runAllBtn) els.runAllBtn.disabled = remainingShotsToRun().length === 0;
     if (els.normBackground) els.normBackground.value = state.normBackground;
     if (els.normClothing) els.normClothing.value = state.normClothing;
+    if (els.normClothingOther && document.activeElement !== els.normClothingOther) {
+      els.normClothingOther.value = state.normClothingOther || "";
+    }
+    if (els.normBodyConsent) els.normBodyConsent.checked = !!state.normBodyConsent;
+    var bodyRef = isBodyRefClothing();
+    if (els.normOtherBox) els.normOtherBox.hidden = state.normClothing !== "other";
+    if (els.normBodyConsentBox) els.normBodyConsentBox.hidden = !bodyRef;
+    var readyMsg = clothingReadyMessage();
+    if (els.normBodyConsentHint) {
+      els.normBodyConsentHint.textContent = readyMsg || "Consent recorded. Generate can use this outfit.";
+      els.normBodyConsentHint.classList.toggle("warn-text", !!readyMsg);
+    }
+    if (els.normOtherHint) {
+      var otherMsg = state.normClothing === "other" ? (clothingGuardMessage(otherClothingText()) || (otherClothingText() ? "" : "Describe the clothing first.")) : "";
+      els.normOtherHint.textContent = otherMsg || "The prompt will ask for a fully clothed, opaque catalog-style photo in the garments you describe.";
+      els.normOtherHint.classList.toggle("warn-text", !!clothingGuardMessage(otherClothingText()) || (state.normClothing === "other" && !otherClothingText()));
+    }
+    if (els.generateBtn) els.generateBtn.disabled = acceptedResults().length >= GOAL || !!readyMsg;
+    if (els.runAllBtn) els.runAllBtn.disabled = remainingShotsToRun().length === 0 || !!readyMsg;
   }
 
   function resultSrc(r) {
@@ -2874,6 +2981,7 @@
       classWord: state.classWord,
       normBackground: state.normBackground,
       normClothing: state.normClothing,
+      normClothingOther: state.normClothingOther,
       selectedIds: state.selectedIds,
       photos: state.photos.map(function (p) {
         return { id: p.id, name: p.name, origName: p.origName, origType: p.origType, origSize: p.origSize, sendType: p.sendType, sendSize: p.sendSize, sendWidth: p.sendWidth, sendHeight: p.sendHeight, angle: p.angle, framing: p.framing, approved: !!(p.analysis && p.analysis.approved) };
@@ -2962,6 +3070,11 @@
         state.providerId = meta.providerId || "pollinations";
         state.normBackground = meta.normBackground || "grey-seamless";
         state.normClothing = meta.normClothing || "jeans-white-tee";
+        if (!CLOTHING_PROMPT[state.normClothing] && !CLOTHING_BODY_PROMPT[state.normClothing] && state.normClothing !== "other") {
+          state.normClothing = "jeans-white-tee";
+        }
+        state.normClothingOther = meta.normClothingOther || "";
+        state.normBodyConsent = !!meta.normBodyConsent && isBodyRefClothing();
         state.photos = meta.photos || [];
         state.results = (meta.results || []).map(function (r) {
           if (r.createdAt) r.createdAt = new Date(r.createdAt);
@@ -3140,12 +3253,31 @@
     if (els.normClothing.options[els.normClothing.selectedIndex].disabled) {
       els.normClothing.value = "jeans-white-tee";
       state.normClothing = "jeans-white-tee";
+      state.normBodyConsent = false;
+      persistState();
+      renderGenerate();
       return;
     }
-    state.normClothing = els.normClothing.value;
+    var next = els.normClothing.value;
+    if (!isBodyRefClothing(next)) state.normBodyConsent = false;
+    state.normClothing = next;
     persistState();
     renderGenerate();
   });
+  if (els.normBodyConsent) els.normBodyConsent.addEventListener("change", function () {
+    state.normBodyConsent = isBodyRefClothing() && !!els.normBodyConsent.checked;
+    persistState();
+    renderGenerate();
+  });
+  if (els.normClothingOther) {
+    var onOther = function () {
+      state.normClothingOther = (els.normClothingOther.value || "").slice(0, 240);
+      persistState();
+      renderGenerate();
+    };
+    els.normClothingOther.addEventListener("input", onOther);
+    els.normClothingOther.addEventListener("change", onOther);
+  }
   if (els.copyPromptBtn) els.copyPromptBtn.addEventListener("click", function () {
     if (!els.manualPrompt) return;
     navigator.clipboard.writeText(els.manualPrompt.value).then(function () { showToast("Prompt copied."); });
@@ -3241,8 +3373,24 @@
         consent: state.consent,
         identity: state.identity,
         normBackground: state.normBackground,
-        normClothing: state.normClothing
+        normClothing: state.normClothing,
+        normClothingOther: state.normClothingOther,
+        normBodyConsent: !!state.normBodyConsent
       };
+    },
+    clothingConsentOk: clothingConsentOk,
+    clothingReadyMessage: clothingReadyMessage,
+    clothingGuardMessage: clothingGuardMessage,
+    buildGeneratePrompt: function (shotId) {
+      return buildGeneratePrompt(shotById(shotId) || SHOTS[0], state.identity, state.classWord);
+    },
+    setNormClothing: function (id, other, consented) {
+      state.normClothing = id || "jeans-white-tee";
+      if (other != null) state.normClothingOther = String(other).slice(0, 240);
+      state.normBodyConsent = isBodyRefClothing() && !!consented;
+      if (els.normClothing) els.normClothing.value = state.normClothing;
+      renderGenerate();
+      persistState();
     },
     addFiles: addFiles,
     setConsent: function (v) { state.consent = !!v; if (els.consent) els.consent.checked = !!v; render(); },

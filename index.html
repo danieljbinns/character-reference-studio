@@ -7,14 +7,14 @@
   <meta name="description" content="Upload reference photos, review them one by one, analyze each, or run a single-image recognition test across vision models. Browser-only except Pollinations API calls.">
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#1f3a34">
-  <meta name="crs-version" content="3.2.0">
+  <meta name="crs-version" content="3.3.0">
   <meta name="pollinations-app-key" content="">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f3a34'/%3E%3Crect x='7' y='8' width='18' height='16' rx='2' fill='none' stroke='%23e8d7b0' stroke-width='2'/%3E%3Ccircle cx='13' cy='14' r='2' fill='%23e8d7b0'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://gen.pollinations.ai" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=3.2.0">
+  <link rel="stylesheet" href="styles.css?v=3.3.0">
   <script defer src="https://cdn.jsdelivr.net/npm/@pollinations/ui@0.1.0-alpha.20/dist/connect.js"></script>
-  <script defer src="store.js?v=3.2.0"></script>
-  <script defer src="app.js?v=3.2.0"></script>
+  <script defer src="store.js?v=3.3.0"></script>
+  <script defer src="app.js?v=3.3.0"></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -35,7 +35,7 @@
         <span id="auth-status" class="auth-status" hidden></span>
         <button type="button" id="fallback-disconnect" class="btn btn-ghost btn-sm" hidden>Disconnect</button>
       </div>
-      <p class="badge">v3.2.0 · noindex · stops before LoRA training</p>
+      <p class="badge">v3.3.0 · noindex · stops before LoRA training</p>
     </div>
   </header>
 
@@ -285,11 +285,29 @@
           <span>Clothing</span>
           <select id="norm-clothing">
             <option value="jeans-white-tee" selected>Blue jeans and a plain white t-shirt</option>
+            <option value="basic-underwear">Basic underwear</option>
+            <option value="yoga-briefs-sports-bra">Yoga briefs + sports bra</option>
+            <option value="other">Other (describe the clothing)</option>
             <option value="black-tee-jeans" disabled>Black t-shirt and jeans — coming later</option>
             <option value="keep-original" disabled>Keep each ref’s clothing — coming later</option>
           </select>
         </label>
-        <p class="muted small">Only the current defaults are wired into the prompt. Other options will be added later.</p>
+        <div id="norm-other-box" class="norm-other" hidden>
+          <label class="field">
+            <span>Describe the clothing</span>
+            <input type="text" id="norm-clothing-other" maxlength="240" placeholder="e.g. a plain navy hoodie and khaki chinos">
+          </label>
+          <p id="norm-other-hint" class="hint">The prompt will ask for a fully clothed, opaque catalog-style photo in the garments you describe.</p>
+        </div>
+        <div id="norm-body-consent-box" class="norm-consent" hidden>
+          <p class="muted small">These outfits are for body-shape reference and character consistency. The prompt asks for a neutral catalog or fitness-reference photo: standing A-pose or relaxed standing, neutral expression, opaque full-coverage garments, grey studio seamless, even soft lighting. No lingerie, lace, sheer fabric, or suggestive pose. There is no nude option.</p>
+          <label class="check-row">
+            <input type="checkbox" id="norm-body-consent">
+            <span>These photos are of me (the account owner), an adult, and I consent to this edit.</span>
+          </label>
+          <p id="norm-body-consent-hint" class="hint">Check the box to use this outfit. Generate stays off until you do.</p>
+        </div>
+        <p class="muted small" id="norm-settings-note">Background and the default outfit are always available. Body-shape outfits and Other need the consent checkbox. Options marked “coming later” are not wired yet.</p>
       </aside>
 
       <div class="goal" aria-labelledby="goal-title">
@@ -496,7 +514,7 @@
   </section>
 
   <footer class="site-foot">
-    <p><a href="https://pollinations.ai/?ref=badge">Built with pollinations.ai</a> · Character Reference Studio v3.2.0 · Not for LoRA training in this build.</p>
+    <p><a href="https://pollinations.ai/?ref=badge">Built with pollinations.ai</a> · Character Reference Studio v3.3.0 · Not for LoRA training in this build.</p>
   </footer>
 </body>
 </html>
