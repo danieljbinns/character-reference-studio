@@ -4,17 +4,17 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Character Reference Studio</title>
-  <meta name="description" content="Upload reference photos, review them one by one, analyze each, select five, and collect five normalized views. Browser-only except Pollinations API calls.">
+  <meta name="description" content="Upload reference photos, review them one by one, analyze each, or run a single-image recognition test across vision models. Browser-only except Pollinations API calls.">
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#1f3a34">
-  <meta name="crs-version" content="3.0.0">
+  <meta name="crs-version" content="3.1.0">
   <meta name="pollinations-app-key" content="">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f3a34'/%3E%3Crect x='7' y='8' width='18' height='16' rx='2' fill='none' stroke='%23e8d7b0' stroke-width='2'/%3E%3Ccircle cx='13' cy='14' r='2' fill='%23e8d7b0'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://gen.pollinations.ai" crossorigin>
-  <link rel="stylesheet" href="styles.css?v=3.0.0">
+  <link rel="stylesheet" href="styles.css?v=3.1.0">
   <script defer src="https://cdn.jsdelivr.net/npm/@pollinations/ui@0.1.0-alpha.20/dist/connect.js"></script>
-  <script defer src="store.js?v=3.0.0"></script>
-  <script defer src="app.js?v=3.0.0"></script>
+  <script defer src="store.js?v=3.1.0"></script>
+  <script defer src="app.js?v=3.1.0"></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -35,7 +35,7 @@
         <span id="auth-status" class="auth-status" hidden></span>
         <button type="button" id="fallback-disconnect" class="btn btn-ghost btn-sm" hidden>Disconnect</button>
       </div>
-      <p class="badge">v3.0.0 · noindex · stops before LoRA training</p>
+      <p class="badge">v3.1.0 · noindex · stops before LoRA training</p>
     </div>
   </header>
 
@@ -58,7 +58,10 @@
       <li><button type="button" class="stage-btn" data-goto="4" id="nav-4" disabled><span class="num">4</span> Select 5</button></li>
       <li><button type="button" class="stage-btn" data-goto="5" id="nav-5" disabled><span class="num">5</span> Normalize</button></li>
     </ol>
-    <p class="stages-note">Review and analyze one photo at a time, pick five refs, then collect five accepted views. Training is out of scope.</p>
+    <div class="stages-extra">
+      <button type="button" class="stage-btn stage-btn-tool" data-goto="test" id="nav-test">Recognition test</button>
+      <p class="stages-note">Review and analyze one photo at a time, or open Recognition test to compare vision models on a single image. Training is out of scope.</p>
+    </div>
   </nav>
 
   <main id="main">
@@ -195,11 +198,33 @@
             <button type="button" class="btn btn-secondary" id="analyze-btn">Analyze this image</button>
           </div>
           <p id="analyze-note" class="banner" hidden></p>
-          <p id="analyze-cost" class="hint">Uses <code>openai/gpt-5.4-nano</code> (token-priced, quest-payable). Typically a small fraction of a pollen.</p>
+          <p id="analyze-cost" class="hint">Uses the default analysis model (token-priced, quest-payable). Change it in Recognition test.</p>
+          <p class="hint"><a href="#stage-test" id="to-recog-from-analyze">Compare models in Recognition test</a></p>
           <div id="analyze-result" class="analyze-result" hidden>
-            <label class="field">Angle / framing
-              <select id="analyze-shot"></select>
+            <div class="analyze-fields">
+              <label class="field">Angle
+                <select id="analyze-angle"></select>
+              </label>
+              <label class="field">Framing
+                <select id="analyze-framing"></select>
+              </label>
+              <label class="field">Normalize shot
+                <select id="analyze-shot"></select>
+              </label>
+            </div>
+            <label class="field">Expression
+              <input type="text" id="analyze-expression" autocomplete="off">
             </label>
+            <label class="field">Lighting
+              <input type="text" id="analyze-lighting" autocomplete="off">
+            </label>
+            <fieldset class="occ-set">
+              <legend>Occlusions</legend>
+              <label><input type="checkbox" id="analyze-occ-glasses"> Glasses</label>
+              <label><input type="checkbox" id="analyze-occ-hat"> Hat</label>
+              <label><input type="checkbox" id="analyze-occ-hands"> Hands in front</label>
+            </fieldset>
+            <p id="analyze-confidence" class="muted small" hidden></p>
             <label class="field">Quality notes / caption
               <textarea id="analyze-caption" rows="4"></textarea>
             </label>
@@ -321,6 +346,71 @@
         <button type="button" class="btn btn-ghost" id="reset-btn">Reset prototype</button>
       </footer>
     </section>
+
+    <section id="stage-test" class="panel" data-stage="test" hidden>
+      <header class="panel-head is-wide">
+        <h2>Recognition test</h2>
+        <p>Load one local image (or pick a photo already in this session) and run the same structured angle and framing prompt against one or more live Pollinations vision models. Compare results, mark which model was right, and set the default used by the Analyze step. This panel is a test bench — it does not advance the pipeline.</p>
+      </header>
+
+      <div class="recog-layout">
+        <div class="recog-source">
+          <div class="thumb analyze-preview" id="recog-preview-wrap">
+            <img id="recog-preview" alt="Image for recognition test" hidden>
+            <p id="recog-preview-empty" class="muted">No image loaded yet.</p>
+          </div>
+          <p id="recog-file-meta" class="muted small"></p>
+          <div class="toolbar wrap">
+            <button type="button" class="btn btn-secondary" id="recog-pick-btn">Load one image</button>
+            <input id="recog-file-input" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif" hidden>
+            <label class="field recog-pick-existing">Or use an uploaded photo
+              <select id="recog-existing">
+                <option value="">— none —</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <div class="recog-models">
+          <div class="recog-model-head">
+            <h3>Vision models</h3>
+            <p id="recog-catalog-meta" class="muted small">Catalog not loaded yet.</p>
+            <div class="toolbar wrap">
+              <button type="button" class="btn btn-ghost btn-sm" id="recog-refresh">Refresh catalog</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="recog-recommend">Select recommended</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="recog-clear">Clear selection</button>
+            </div>
+            <div class="recog-filters">
+              <label><input type="checkbox" id="recog-official" checked> Official only</label>
+              <label><input type="checkbox" id="recog-hide-paid" checked> Hide paid-only</label>
+              <label><input type="checkbox" id="recog-hide-down" checked> Hide down</label>
+              <label class="field recog-search-field">Search
+                <input type="search" id="recog-search" placeholder="Model name" autocomplete="off">
+              </label>
+            </div>
+          </div>
+          <div id="recog-model-list" class="recog-model-list" role="group" aria-label="Vision models"></div>
+          <p id="recog-default" class="hint">Default Analyze model: <code id="recog-default-id">openai/gpt-5.4-nano</code></p>
+          <div class="toolbar wrap">
+            <button type="button" class="btn btn-primary" id="recog-run">Run recognition test</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="recog-reset-default">Reset default to gpt-5.4-nano</button>
+          </div>
+          <p id="recog-note" class="banner" hidden></p>
+          <p class="hint">Each checked model gets the same prompt and the original image bytes (a smaller analysis preview is used only if the file is over the size limit). A content-filter block on one model does not stop the others.</p>
+        </div>
+      </div>
+
+      <div id="recog-results" class="recog-results" hidden>
+        <h3>Results</h3>
+        <p id="recog-results-summary" class="muted small"></p>
+        <div id="recog-results-grid" class="recog-results-grid"></div>
+      </div>
+
+      <footer class="panel-foot">
+        <button type="button" class="btn btn-ghost" data-goto="1">Back to upload</button>
+        <button type="button" class="btn btn-ghost" data-goto="3">Go to Analyze</button>
+      </footer>
+    </section>
   </main>
 
   <section id="log-panel" class="log-panel" aria-labelledby="live-log-title">
@@ -339,6 +429,7 @@
     <h2 id="help-title">Help: reference limits</h2>
     <p>Figures were checked on 1 December 2026. Pollinations says the live catalog is authoritative when it differs from upstream docs.</p>
     <ul>
+            <li><strong>Recognition test</strong> compares live text models that accept image input, using the same structured angle and framing prompt as Analyze. You can set any of them as the default analysis model (saved in this browser).</li>
       <li><strong>This app</strong> sends up to 5 full-quality refs per Klein generation, chosen in the Select 5 step (or all approved photos if there are five or fewer).</li>
       <li><strong>Pollinations Klein 4B</strong> lists <code>max_reference_images: 10</code> and “up to 2.4 megapixels.” Source: <a href="https://gen.pollinations.ai/image/models" target="_blank" rel="noopener">GET /image/models</a>. Output size: at least 256 px per side, at most 2,359,296 pixels. Source: APIDOCS.md.</li>
       <li><strong>BFL Klein 4B</strong> documents a maximum of 4 input images. Sources: <a href="https://help.bfl.ai/articles/6944273991-what-are-the-flux-2-technical-specifications" target="_blank" rel="noopener">BFL specs</a> and <a href="https://docs.bfl.ai/guides/prompting_unified_reference" target="_blank" rel="noopener">prompt reference</a>.</li>
@@ -348,7 +439,7 @@
   </section>
 
   <footer class="site-foot">
-    <p><a href="https://pollinations.ai/?ref=badge">Built with pollinations.ai</a> · Character Reference Studio v3.0.0 · Not for LoRA training in this build.</p>
+    <p><a href="https://pollinations.ai/?ref=badge">Built with pollinations.ai</a> · Character Reference Studio v3.1.0 · Not for LoRA training in this build.</p>
   </footer>
 </body>
 </html>

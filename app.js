@@ -1,10 +1,10 @@
-/* Character Reference Studio v3.0.0
-   Sequential review, per-image analysis, select-5, full-quality refs to Flux.
+/* Character Reference Studio v3.1.0
+   Sequential review, per-image analysis, recognition test, select-5, full-quality refs to Flux.
    Never logs secret keys. */
 (function () {
   "use strict";
 
-  var VERSION = "3.0.0";
+  var VERSION = "3.1.0";
   var MAX_REFS = 5;
   var GOAL = 5;
   var KLEIN_COST = 0.005;
@@ -12,7 +12,9 @@
   var ENTER_URL = "https://enter.pollinations.ai";
   var ANALYZE_PATH = "/v1/chat/completions";
   var EDIT_PATH = "/v1/images/edits";
-  var ANALYZE_MODEL = "openai/gpt-5.4-nano";
+  var ANALYZE_MODEL_DEFAULT = "openai/gpt-5.4-nano";
+  var ANALYZE_MODEL_STORE = "crs.analyze.model";
+  var TEXT_MODELS_URL = "https://gen.pollinations.ai/text/models";
   var GENERATE_MODEL = "black-forest-labs/flux.2-klein-4b";
   var KEY_STORE = "crs.pollinations.sk";
   var STATE_STORE = "crs.pollinations.state";
@@ -21,8 +23,17 @@
   var CONNECT_MODELS = "openai/gpt-5.4-nano,black-forest-labs/flux.2-klein-4b,flux,kontext";
   var ANALYZE_PREVIEW_BYTES = 4 * 1024 * 1024;
   var ANALYZE_PREVIEW_DIM = 2048;
-  var ANGLE_CHIPS = ["front", "3/4", "profile", "back", "other"];
-  var FRAMING_CHIPS = ["close-up", "waist-up", "full body", "other"];
+  var ANGLE_CLASSES = ["front", "3/4 left", "3/4 right", "profile left", "profile right", "back", "high", "low"];
+  var FRAMING_CLASSES = ["extreme close-up", "close-up/head", "head-and-shoulders", "half body", "three-quarter body", "full body"];
+  var ANGLE_CHIPS = ANGLE_CLASSES.concat(["other"]);
+  var FRAMING_CHIPS = FRAMING_CLASSES.concat(["other"]);
+  var RECOMMENDED_MODELS = [
+    "openai/gpt-5-nano",
+    "openai/gpt-6-luna",
+    "z-ai/glm-5.3-flash",
+    "deepseek/deepseek-v4.1-flash",
+    "openai/gpt-5.4-nano"
+  ];
   var BG_PROMPT = {
     "grey-seamless": "plain light grey studio seamless background, even soft lighting"
   };
@@ -68,7 +79,13 @@
       "review-name", "angle-chips", "framing-chips", "review-notes", "review-hint",
       "review-back", "review-exclude", "review-save", "review-next",
       "analyze-title", "analyze-preview", "analyze-file-meta", "analyze-btn", "analyze-note", "analyze-cost",
-      "analyze-result", "analyze-shot", "analyze-caption", "identity-line", "analyze-edit", "analyze-approve",
+      "analyze-result", "analyze-angle", "analyze-framing", "analyze-shot", "analyze-expression", "analyze-lighting",
+      "analyze-occ-glasses", "analyze-occ-hat", "analyze-occ-hands", "analyze-confidence", "analyze-caption",
+      "identity-line", "analyze-edit", "analyze-approve", "to-recog-from-analyze",
+      "nav-test", "recog-preview", "recog-preview-empty", "recog-file-meta", "recog-pick-btn", "recog-file-input",
+      "recog-existing", "recog-refresh", "recog-recommend", "recog-clear", "recog-official", "recog-hide-paid",
+      "recog-hide-down", "recog-search", "recog-model-list", "recog-catalog-meta", "recog-default", "recog-default-id",
+      "recog-run", "recog-reset-default", "recog-note", "recog-results", "recog-results-summary", "recog-results-grid",
       "select-hint", "select-grid", "confirm-select",
       "norm-background", "norm-clothing",
       "goal-fill", "goal-count", "goal-slots", "gen-shot", "gen-next-hint", "provider-row",
@@ -354,10 +371,13 @@
     var st = randomToken();
     sessionStorage.setItem(STATE_STORE, st);
     lg("info", "auth", "Redirecting to enter.pollinations.ai to connect Pollen. Saving work first.");
+    var models = CONNECT_MODELS.split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+    var currentModel = getAnalyzeModel();
+    if (models.indexOf(currentModel) < 0) models.unshift(currentModel);
     var p = new URLSearchParams({
       redirect_uri: redirectUri(),
       state: st,
-      models: CONNECT_MODELS,
+      models: models.join(","),
       budget: String(CONNECT_BUDGET),
       expiry: String(CONNECT_EXPIRY_DAYS)
     });
@@ -458,7 +478,34 @@
     return state.selectedIds.length === MAX_REFS;
   }
 
+  function isTestStage(n) {
+    return n === "test" || n === 6 || n === "6";
+  }
+
+  function pipelineEnable(i) {
+    return i === 1 || (i === 2 && canEnterReview()) || (i === 3 && canEnterAnalyze()) || (i === 4 && (canEnterSelect() || approvedPhotos().length > MAX_REFS)) || (i === 5 && canEnterNormalize());
+  }
+
   function setStage(n) {
+    if (isTestStage(n)) {
+      state.stage = "test";
+      [1, 2, 3, 4, 5].forEach(function (i) {
+        var panel = document.getElementById("stage-" + i);
+        if (panel) panel.hidden = true;
+        var btn = document.getElementById("nav-" + i);
+        if (btn) {
+          btn.classList.remove("is-active");
+          btn.disabled = !pipelineEnable(i);
+        }
+      });
+      var testPanel = document.getElementById("stage-test");
+      if (testPanel) testPanel.hidden = false;
+      if (els.navTest) els.navTest.classList.add("is-active");
+      openRecognitionTest();
+      render();
+      persistState();
+      return;
+    }
     n = Number(n) || 1;
     if (n >= 2 && !canEnterReview()) {
       showToast("Add at least one photo and confirm consent first.");
@@ -477,14 +524,16 @@
       state.selectedIds = approvedPhotos().map(function (p) { return p.id; });
     }
     state.stage = n;
+    var testPanel = document.getElementById("stage-test");
+    if (testPanel) testPanel.hidden = true;
+    if (els.navTest) els.navTest.classList.remove("is-active");
     [1, 2, 3, 4, 5].forEach(function (i) {
       var panel = document.getElementById("stage-" + i);
       if (panel) panel.hidden = i !== n;
       var btn = document.getElementById("nav-" + i);
       if (btn) {
         btn.classList.toggle("is-active", i === n);
-        var enable = i === 1 || (i === 2 && canEnterReview()) || (i === 3 && canEnterAnalyze()) || (i === 4 && (canEnterSelect() || approvedPhotos().length > MAX_REFS)) || (i === 5 && canEnterNormalize());
-        btn.disabled = !enable && i !== n;
+        btn.disabled = !pipelineEnable(i) && i !== n;
       }
     });
     if (n === 2) openReview(state.reviewIndex || 0);
@@ -918,33 +967,723 @@
 
   function normalizeShotId(value) {
     var v = String(value || "").toLowerCase();
-    if (/front|close/.test(v) && /close|face|head/.test(v)) return "front-close";
-    if (/three|3\/4|three-quarter|quarter/.test(v)) return "three-quarter";
+    if (/full/.test(v) && /body/.test(v)) return "full-body";
+    if (/back|behind/.test(v) && !/3\/4|profile|front/.test(v)) return "back";
     if (/profile|side/.test(v)) return "profile";
+    if (/three|3\/4|three-quarter|quarter|half body/.test(v)) return "three-quarter";
+    if (/front|close/.test(v) && /close|face|head|shoulder/.test(v)) return "front-close";
     if (/full/.test(v)) return "full-body";
-    if (/back|behind/.test(v)) return "back";
+    return "";
+  }
+
+  function canonicalLabel(list, value) {
+    var v = String(value || "").trim().toLowerCase();
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].toLowerCase() === v) return list[i];
+    }
+    return "";
+  }
+
+  function normalizeAngle(value) {
+    var s = String(value || "").toLowerCase().replace(/three[-\s]?quarter/g, "3/4").replace(/¾/g, "3/4").replace(/front[-\s]?view/g, "front");
+    var known = canonicalLabel(ANGLE_CLASSES, value);
+    if (known) return known;
+    var hasYaw = /front|profile|3\/4|back|behind/.test(s);
+    if (/high|bird'?s|overhead|looking down/.test(s) && !hasYaw) return "high";
+    if (/(low|worm|upward|looking up|from below)/.test(s) && !hasYaw) return "low";
+    if (/profile/.test(s) && /left/.test(s)) return "profile left";
+    if (/profile/.test(s) && /right/.test(s)) return "profile right";
+    if (/profile/.test(s) || /side view|side-view/.test(s)) return "profile left";
+    if (/3\/4/.test(s) && /left/.test(s)) return "3/4 left";
+    if (/3\/4/.test(s) && /right/.test(s)) return "3/4 right";
+    if (/3\/4/.test(s)) return "3/4 left";
+    if (/back|behind|rear/.test(s)) return "back";
+    if (/front|facing|head-on|head on/.test(s)) return "front";
+    return "";
+  }
+
+  function normalizeFraming(value) {
+    var known = canonicalLabel(FRAMING_CLASSES, value);
+    if (known) return known;
+    var s = String(value || "").toLowerCase();
+    if (/extreme|ecu|eyes only|tighter than/.test(s)) return "extreme close-up";
+    if (/head and shoulders|head-and-shoulders|shoulders/.test(s)) return "head-and-shoulders";
+    if (/close-?up|headshot|head only|face/.test(s)) return "close-up/head";
+    if (/full body|head to toe|full-body|feet/.test(s)) return "full body";
+    if (/three-quarter body|3\/4 body|mid-thigh|thigh|knees/.test(s)) return "three-quarter body";
+    if (/half body|waist|belt|waist-up/.test(s)) return "half body";
     return "";
   }
 
   function shotFromTags(photo) {
     var a = (photo.angle || "").toLowerCase();
     var f = (photo.framing || "").toLowerCase();
-    if (f === "full body") return "full-body";
-    if (a === "profile") return "profile";
+    if (/full body/.test(f)) return "full-body";
+    if (/profile/.test(a)) return "profile";
     if (a === "back") return "back";
-    if (a === "3/4") return "three-quarter";
-    if (f === "close-up") return "front-close";
-    if (f === "waist-up" && a === "front") return "three-quarter";
+    if (/3\/4/.test(a) || /three-quarter body|half body/.test(f)) return "three-quarter";
+    if (/close-up|head-and-shoulders|extreme/.test(f)) return "front-close";
     return normalizeShotId(a + " " + f) || "front-close";
   }
 
   function analyzePrompt() {
     return [
-      "You analyze one reference photograph of a person for a character sheet.",
-      "Return ONLY JSON with keys: shotId (one of front-close, three-quarter, profile, full-body, back),",
-      "angle, framing, qualityNotes, tags (array of short strings), identity (short description), classWord (usually person).",
-      "Be concise. Do not mention policy or that you are a language model."
+      "You analyze one reference photograph of a single person for a character sheet.",
+      "Return ONLY compact JSON. No markdown, no commentary, no policy talk.",
+      "Schema:",
+      "{",
+      '"angle": one of "front", "3/4 left", "3/4 right", "profile left", "profile right", "back", "high", "low",',
+      '"cameraHeight": one of "eye-level", "high", "low",',
+      '"framing": one of "extreme close-up", "close-up/head", "head-and-shoulders", "half body", "three-quarter body", "full body",',
+      '"expression": short phrase,',
+      '"lighting": short phrase (direction and quality),',
+      '"occlusions": { "glasses": boolean, "hat": boolean, "hands": boolean, "notes": short string },',
+      '"confidence": number from 0 to 1,',
+      '"shotId": one of "front-close", "three-quarter", "profile", "full-body", "back",',
+      '"qualityNotes": short notes on sharpness, crop, or problems,',
+      '"tags": array of short strings,',
+      '"identity": short visual description of the person,',
+      '"classWord": usually "person"',
+      "}",
+      "ANGLE means the subject's yaw unless pitch is the dominant composition:",
+      "- front: face toward camera; both eyes equally visible; nose centered on the face; both ears similarly visible or similarly hidden.",
+      "- 3/4 left: more of the SUBJECT'S LEFT cheek is visible; the subject's right ear is often hidden; the nose points toward the right side of the frame.",
+      "- 3/4 right: more of the SUBJECT'S RIGHT cheek is visible; the subject's left ear is often hidden; the nose points toward the left side of the frame.",
+      "- profile left: true side view of the subject's left side; only the left eye and left ear are visible; the far eye is hidden; the nose points to the right edge of the frame.",
+      "- profile right: true side view of the subject's right side; only the right eye and right ear are visible; the nose points to the left edge of the frame.",
+      "- back: the face is not visible; we see the back of the head or body.",
+      "- high: use only when the camera is clearly above the head looking down (bird's-eye) and that is the main trait. Otherwise put height in cameraHeight and use a yaw label for angle.",
+      "- low: use only when the camera is clearly below the chin looking up. Otherwise use cameraHeight.",
+      "Left and right are the SUBJECT'S left and right, not the photographer's.",
+      "FRAMING is where the frame cuts the body:",
+      "- extreme close-up: tighter than a face — crops forehead or chin heavily, or isolates eyes/mouth.",
+      "- close-up/head: the head fills the frame; the crop is around mid-neck; shoulders are mostly out.",
+      "- head-and-shoulders: head plus shoulders; the frame cuts around the upper chest or armpits.",
+      "- half body: the frame cuts around the waist or belt.",
+      "- three-quarter body: the frame cuts around mid-thigh or the knees; feet are out.",
+      "- full body: head to toe, with the feet in or almost in the frame.",
+      "If user tags are provided, use them only when they match what you see; otherwise trust the image.",
+      "If the image is a drawing, mannequin, or illustration, still classify angle and framing the same way and say so in qualityNotes."
     ].join(" ");
+  }
+
+  function getAnalyzeModel() {
+    try {
+      var m = localStorage.getItem(ANALYZE_MODEL_STORE);
+      if (m && /^[\w./:+-]+$/.test(m) && m.length < 160) return m;
+    } catch (e) {}
+    return ANALYZE_MODEL_DEFAULT;
+  }
+
+  function setAnalyzeModel(id) {
+    var model = String(id || "").trim();
+    if (!model || !/^[\w./:+-]+$/.test(model)) {
+      showToast("That model id is not valid.");
+      return false;
+    }
+    try { localStorage.setItem(ANALYZE_MODEL_STORE, model); } catch (e) {}
+    updateAnalyzeCostHint();
+    updateRecogDefaultLabel();
+    renderRecogModelList();
+    renderRecogResults();
+    lg("info", "analyze", "Default analysis model set to " + model + ".");
+    showToast("Analyze will use " + model + ".");
+    return true;
+  }
+
+  function resetAnalyzeModel() {
+    try { localStorage.removeItem(ANALYZE_MODEL_STORE); } catch (e) {}
+    updateAnalyzeCostHint();
+    updateRecogDefaultLabel();
+    renderRecogModelList();
+    renderRecogResults();
+    lg("info", "analyze", "Default analysis model reset to " + ANALYZE_MODEL_DEFAULT + ".");
+    showToast("Analyze default reset to " + ANALYZE_MODEL_DEFAULT + ".");
+  }
+
+  function updateAnalyzeCostHint() {
+    if (!els.analyzeCost) return;
+    var model = getAnalyzeModel();
+    var meta = recogState && recogState.byId ? recogState.byId[model] : null;
+    var rate = meta ? modelRateLine(meta) : "token-priced, quest-payable";
+    els.analyzeCost.innerHTML = "Uses <code>" + escapeHtml(model) + "</code> (" + escapeHtml(rate) + "). Change the default in Recognition test.";
+  }
+
+  function updateRecogDefaultLabel() {
+    if (els.recogDefaultId) els.recogDefaultId.textContent = getAnalyzeModel();
+  }
+
+  function fillClassSelect(sel, list, extra) {
+    if (!sel) return;
+    var opts = [""].concat(list).concat(extra || []);
+    var cur = sel.value;
+    sel.innerHTML = opts.map(function (v) {
+      var label = v || "—";
+      return "<option value=\"" + escapeHtml(v) + "\">" + escapeHtml(label) + "</option>";
+    }).join("");
+    if (cur) sel.value = cur;
+  }
+
+  function parseOcclusions(raw) {
+    var o = raw || {};
+    if (typeof raw === "string") o = { notes: raw, glasses: /glass/i.test(raw), hat: /hat|cap|beanie/i.test(raw), hands: /hand/i.test(raw) };
+    return {
+      glasses: !!(o.glasses || o.sunglasses),
+      hat: !!o.hat,
+      hands: !!(o.hands || o.hand),
+      notes: o.notes ? String(o.notes) : ""
+    };
+  }
+
+  function applyParsedAnalysis(photo, parsed) {
+    parsed = parsed || {};
+    var occ = parseOcclusions(parsed.occlusions);
+    var angle = normalizeAngle(parsed.angle) || photo.angle || "";
+    var framing = normalizeFraming(parsed.framing) || photo.framing || "";
+    photo.analysis = {
+      shotId: normalizeShotId(parsed.shotId) || shotFromTags({ angle: angle, framing: framing }),
+      angle: angle,
+      framing: framing,
+      expression: parsed.expression ? String(parsed.expression) : "",
+      lighting: parsed.lighting ? String(parsed.lighting) : "",
+      occlusions: occ,
+      confidence: typeof parsed.confidence === "number" ? parsed.confidence : null,
+      cameraHeight: parsed.cameraHeight ? String(parsed.cameraHeight) : "",
+      caption: parsed.qualityNotes || parsed.caption || "",
+      tags: parsed.tags || [],
+      approved: !!(photo.analysis && photo.analysis.approved),
+      rawOk: true
+    };
+    if (parsed.identity && !state.identity) state.identity = String(parsed.identity);
+    if (parsed.classWord) state.classWord = String(parsed.classWord);
+    if (angle) photo.angle = angle;
+    if (framing) photo.framing = framing;
+    return photo.analysis;
+  }
+
+  function paintAnalyzeForm(photo) {
+    var a = (photo && photo.analysis) || {};
+    fillClassSelect(els.analyzeAngle, ANGLE_CLASSES, photo && photo.angle && ANGLE_CLASSES.indexOf(photo.angle) < 0 ? [photo.angle] : []);
+    fillClassSelect(els.analyzeFraming, FRAMING_CLASSES, photo && photo.framing && FRAMING_CLASSES.indexOf(photo.framing) < 0 ? [photo.framing] : []);
+    if (els.analyzeAngle) els.analyzeAngle.value = a.angle || (photo && photo.angle) || "";
+    if (els.analyzeFraming) els.analyzeFraming.value = a.framing || (photo && photo.framing) || "";
+    if (els.analyzeShot) {
+      var sel = a.shotId || (photo ? shotFromTags(photo) : SHOTS[0].id);
+      els.analyzeShot.innerHTML = SHOTS.map(function (s) {
+        return "<option value=\"" + s.id + "\"" + (s.id === sel ? " selected" : "") + ">" + escapeHtml(s.label) + "</option>";
+      }).join("");
+    }
+    if (els.analyzeExpression) els.analyzeExpression.value = a.expression || "";
+    if (els.analyzeLighting) els.analyzeLighting.value = a.lighting || "";
+    if (els.analyzeOccGlasses) els.analyzeOccGlasses.checked = !!(a.occlusions && a.occlusions.glasses);
+    if (els.analyzeOccHat) els.analyzeOccHat.checked = !!(a.occlusions && a.occlusions.hat);
+    if (els.analyzeOccHands) els.analyzeOccHands.checked = !!(a.occlusions && a.occlusions.hands);
+    if (els.analyzeConfidence) {
+      if (typeof a.confidence === "number") {
+        els.analyzeConfidence.hidden = false;
+        els.analyzeConfidence.textContent = "Model confidence: " + Math.round(a.confidence * 100) + "%" + (a.cameraHeight ? " · camera height: " + a.cameraHeight : "");
+      } else {
+        els.analyzeConfidence.hidden = !a.cameraHeight;
+        els.analyzeConfidence.textContent = a.cameraHeight ? "Camera height: " + a.cameraHeight : "";
+      }
+    }
+    if (els.analyzeCaption) els.analyzeCaption.value = a.caption || (photo ? [photo.angle, photo.framing, photo.notes].filter(Boolean).join(" · ") : "");
+  }
+
+  var recogState = {
+    catalog: [],
+    byId: {},
+    fetchedAt: "",
+    file: null,
+    fileName: "",
+    fileType: "",
+    fileSize: 0,
+    width: 0,
+    height: 0,
+    source: "",
+    photoId: "",
+    objectUrl: "",
+    results: [],
+    running: false
+  };
+
+  function modelRateLine(m) {
+    var p = (m && m.pricing) || {};
+    var parts = [];
+    if (p.promptTextTokens) parts.push("text " + p.promptTextTokens + "/tok");
+    if (p.promptImageTokens) parts.push("image " + p.promptImageTokens + "/tok");
+    if (p.completionTextTokens) parts.push("out " + p.completionTextTokens + "/tok");
+    return parts.join(" · ") || "price not listed";
+  }
+
+  function toNum(v) {
+    var n = Number(v);
+    return isFinite(n) ? n : 0;
+  }
+
+  function estimateModelCost(meta, usage) {
+    var p = (meta && meta.pricing) || {};
+    var pt = toNum(p.promptTextTokens);
+    var pi = toNum(p.promptImageTokens || p.promptTextTokens);
+    var pc = toNum(p.promptCachedTokens || 0);
+    var ct = toNum(p.completionTextTokens);
+    var cr = toNum(p.completionReasoningTokens || p.completionTextTokens);
+    usage = usage || {};
+    var prompt = toNum(usage.prompt_tokens || usage.input_tokens);
+    var completion = toNum(usage.completion_tokens || usage.output_tokens);
+    var cached = toNum((usage.prompt_tokens_details && (usage.prompt_tokens_details.cached_tokens || usage.prompt_tokens_details.cachedTokens)) || usage.cached_tokens);
+    var imageTok = toNum((usage.prompt_tokens_details && (usage.prompt_tokens_details.image_tokens || usage.prompt_tokens_details.imageTokens)) || usage.image_tokens);
+    var reasoning = toNum((usage.completion_tokens_details && (usage.completion_tokens_details.reasoning_tokens || usage.completion_tokens_details.reasoningTokens)) || usage.reasoning_tokens);
+    if (!prompt && !completion) {
+      return { pollen: 800 * pt + 1000 * pi + 300 * ct, estimated: true, usage: null };
+    }
+    var textTok = Math.max(0, prompt - cached - imageTok);
+    var pollen = textTok * pt + imageTok * pi + cached * pc + Math.max(0, completion - reasoning) * ct + reasoning * cr;
+    return { pollen: pollen, estimated: false, usage: { prompt: prompt, completion: completion, cached: cached, image: imageTok, reasoning: reasoning } };
+  }
+
+  function formatPollen(n) {
+    if (n == null || !isFinite(n)) return "—";
+    if (n === 0) return "0";
+    if (n < 0.000001) return n.toExponential(2);
+    if (n < 0.001) return n.toFixed(6).replace(/0+$/, "").replace(/\.$/, "");
+    return (Math.round(n * 1e6) / 1e6).toString();
+  }
+
+  function normalizeCatalogEntry(raw) {
+    var id = raw.name || raw.id;
+    if (!id) return null;
+    var mods = raw.input_modalities || raw.inputModalities || [];
+    if (mods.indexOf("image") < 0 && !raw.vision) return null;
+    var health = raw.health || {};
+    return {
+      id: id,
+      title: raw.title || id,
+      publisher: raw.publisher || raw.owned_by || raw.ownedBy || "",
+      description: raw.description || "",
+      community: !!raw.community,
+      paidOnly: !!raw.paid_only,
+      pricing: raw.pricing || {},
+      maxRefs: raw.max_reference_images,
+      health: health.status || "unknown",
+      successRate: health.success_rate,
+      context: raw.context_length,
+      aliases: raw.aliases || []
+    };
+  }
+
+  function loadVisionCatalog() {
+    if (els.recogCatalogMeta) els.recogCatalogMeta.textContent = "Loading live catalog…";
+    return fetch(TEXT_MODELS_URL, { method: "GET" }).then(function (res) {
+      return res.text().then(function (text) {
+        if (!res.ok) throw new Error("Catalog HTTP " + res.status);
+        var json = JSON.parse(text);
+        var list = Array.isArray(json) ? json : (json.data || json.models || []);
+        var models = [];
+        var byId = {};
+        list.forEach(function (raw) {
+          var m = normalizeCatalogEntry(raw);
+          if (!m) return;
+          models.push(m);
+          byId[m.id] = m;
+          (m.aliases || []).forEach(function (a) { if (a && !byId[a]) byId[a] = m; });
+        });
+        models.sort(function (a, b) {
+          if (!!a.paidOnly !== !!b.paidOnly) return a.paidOnly ? 1 : -1;
+          var ea = estimateModelCost(a, null).pollen;
+          var eb = estimateModelCost(b, null).pollen;
+          return ea - eb;
+        });
+        recogState.catalog = models;
+        recogState.byId = byId;
+        recogState.fetchedAt = new Date().toISOString();
+        var official = models.filter(function (m) { return !m.community; }).length;
+        lg("info", "recog", "Loaded " + models.length + " vision models from the live catalog (" + official + " official).");
+        if (els.recogCatalogMeta) {
+          els.recogCatalogMeta.textContent = models.length + " vision models · " + official + " official · fetched " + recogState.fetchedAt.replace("T", " ").slice(0, 19) + " UTC.";
+        }
+        renderRecogModelList();
+        updateAnalyzeCostHint();
+        return models;
+      });
+    }).catch(function (err) {
+      var msg = (err && err.message) || "Catalog failed.";
+      lg("error", "recog", "Vision catalog failed: " + msg);
+      if (els.recogCatalogMeta) els.recogCatalogMeta.textContent = "Could not load the live catalog. " + msg;
+      throw err;
+    });
+  }
+
+  function filteredRecogModels() {
+    var official = !els.recogOfficial || els.recogOfficial.checked;
+    var hidePaid = !els.recogHidePaid || els.recogHidePaid.checked;
+    var hideDown = !els.recogHideDown || els.recogHideDown.checked;
+    var q = ((els.recogSearch && els.recogSearch.value) || "").trim().toLowerCase();
+    return recogState.catalog.filter(function (m) {
+      if (official && m.community) return false;
+      if (hidePaid && m.paidOnly) return false;
+      if (hideDown && m.health === "down") return false;
+      if (q && (m.id + " " + m.title + " " + (m.publisher || "") + " " + (m.aliases || []).join(" ")).toLowerCase().indexOf(q) < 0) return false;
+      return true;
+    });
+  }
+
+  function selectedRecogIds() {
+    if (!els.recogModelList) return [];
+    return Array.prototype.map.call(els.recogModelList.querySelectorAll('input[type="checkbox"]:checked'), function (el) {
+      return el.value;
+    });
+  }
+
+  function renderRecogModelList() {
+    if (!els.recogModelList) return;
+    var checked = {};
+    selectedRecogIds().forEach(function (id) { checked[id] = true; });
+    if (!Object.keys(checked).length && recogState.catalog.length && !recogState._userTouched) {
+      RECOMMENDED_MODELS.forEach(function (id) { if (recogState.byId[id]) checked[id] = true; });
+    }
+    var list = filteredRecogModels();
+    var current = getAnalyzeModel();
+    if (!list.length) {
+      els.recogModelList.innerHTML = "<p class=\"muted small\" style=\"padding:10px 12px\">No models match these filters.</p>";
+      return;
+    }
+    els.recogModelList.innerHTML = list.map(function (m) {
+      var badges = "";
+      if (m.id === current) badges += "<span class=\"model-badge is-default\">default</span>";
+      if (m.paidOnly) badges += "<span class=\"model-badge is-paid\">paid</span>";
+      if (m.community) badges += "<span class=\"model-badge is-community\">community</span>";
+      if (m.health === "down") badges += "<span class=\"model-badge is-down\">down</span>";
+      else if (m.health === "healthy") badges += "<span class=\"model-badge is-ok\">healthy</span>";
+      else if (m.health) badges += "<span class=\"model-badge\">" + escapeHtml(m.health) + "</span>";
+      var est = estimateModelCost(m, null);
+      var succ = (typeof m.successRate === "number") ? " · " + Math.round(m.successRate) + "% ok" : "";
+      return "<div class=\"recog-model\"><label><input type=\"checkbox\" value=\"" + escapeHtml(m.id) + "\"" + (checked[m.id] ? " checked" : "") + "> <span><span class=\"model-id\">" + escapeHtml(m.id) + "</span><br><span class=\"model-meta\">" + escapeHtml(m.title) + (m.publisher ? " · " + escapeHtml(m.publisher) : "") + "<br>" + escapeHtml(modelRateLine(m)) + " · ~" + formatPollen(est.pollen) + " pollen / typical call" + succ + "</span></span></label><div class=\"model-badges\">" + badges + "</div></div>";
+    }).join("");
+  }
+
+  function setRecommendedModels() {
+    recogState._userTouched = true;
+    var want = {};
+    RECOMMENDED_MODELS.forEach(function (id) { want[id] = true; });
+    if (els.recogOfficial) els.recogOfficial.checked = true;
+    if (els.recogHidePaid) els.recogHidePaid.checked = true;
+    if (els.recogHideDown) els.recogHideDown.checked = true;
+    renderRecogModelList();
+    Array.prototype.forEach.call(els.recogModelList.querySelectorAll('input[type="checkbox"]'), function (el) {
+      el.checked = !!want[el.value];
+    });
+  }
+
+  function clearRecogSelection() {
+    recogState._userTouched = true;
+    Array.prototype.forEach.call(els.recogModelList.querySelectorAll('input[type="checkbox"]'), function (el) {
+      el.checked = false;
+    });
+  }
+
+  function fillRecogExisting() {
+    if (!els.recogExisting) return;
+    var cur = els.recogExisting.value;
+    var opts = ["<option value=\"\">— none —</option>"];
+    state.photos.forEach(function (p) {
+      if (p.excluded) return;
+      opts.push("<option value=\"" + escapeHtml(p.id) + "\">" + escapeHtml(p.name || p.origName) + "</option>");
+    });
+    els.recogExisting.innerHTML = opts.join("");
+    if (cur) els.recogExisting.value = cur;
+  }
+
+  function setRecogPreviewFromFile(file, meta) {
+    if (recogState.objectUrl) {
+      try { URL.revokeObjectURL(recogState.objectUrl); } catch (e) {}
+      recogState.objectUrl = "";
+    }
+    recogState.file = file;
+    recogState.fileName = (meta && meta.name) || (file && file.name) || "image";
+    recogState.fileType = (file && file.type) || (meta && meta.type) || "";
+    recogState.fileSize = file ? file.size : 0;
+    recogState.width = (meta && meta.width) || 0;
+    recogState.height = (meta && meta.height) || 0;
+    recogState.source = (meta && meta.source) || "local";
+    recogState.photoId = (meta && meta.photoId) || "";
+    if (file) {
+      recogState.objectUrl = URL.createObjectURL(file);
+      if (els.recogPreview) {
+        els.recogPreview.src = recogState.objectUrl;
+        els.recogPreview.hidden = false;
+        els.recogPreview.alt = recogState.fileName;
+      }
+      if (els.recogPreviewEmpty) els.recogPreviewEmpty.hidden = true;
+    } else if (els.recogPreview) {
+      els.recogPreview.removeAttribute("src");
+      els.recogPreview.hidden = true;
+      if (els.recogPreviewEmpty) els.recogPreviewEmpty.hidden = false;
+    }
+    if (els.recogFileMeta) {
+      els.recogFileMeta.textContent = file
+        ? recogState.fileName + " · " + (recogState.fileType || "image") + " · " + (recogState.width && recogState.height ? recogState.width + "×" + recogState.height + " · " : "") + CRSUtil.formatMb(recogState.fileSize) + " · " + (recogState.source === "uploaded" ? "from uploaded photos, original/send bytes" : "local file, original bytes")
+        : "";
+    }
+  }
+
+  function loadRecogLocalFile(fileList) {
+    var raw = fileList && fileList[0];
+    if (!raw) return Promise.resolve();
+    return CRSUtil.cloneFile(raw).then(function (cloned) {
+      return CRSUtil.readHeader(cloned, 24).then(function (header) {
+        var sniff = CRSUtil.sniffImageType(cloned, header);
+        if (!sniff.accepted) {
+          lg("error", "recog", raw.name + " was skipped: unsupported type (" + (sniff.label || sniff.mime || "unknown") + ").");
+          showToast("That file type is not supported.");
+          return;
+        }
+        var ready = Promise.resolve(cloned);
+        if (sniff.heic) {
+          ready = CRSUtil.decodeHeic(cloned).then(function (jpg) {
+            lg("info", "recog", raw.name + " was HEIC; a JPEG copy was made so it can be sent to the API.");
+            return CRSUtil.cloneFile(jpg);
+          });
+        }
+        return ready.then(function (file) {
+          return CRSUtil.nativeDimensions(file).then(function (dims) {
+            setRecogPreviewFromFile(file, { name: file.name || raw.name, type: file.type || sniff.mime, width: dims.width, height: dims.height, source: "local" });
+            if (els.recogExisting) els.recogExisting.value = "";
+            lg("info", "recog", "Loaded " + recogState.fileName + " (" + (recogState.fileType || "image") + ", " + recogState.fileSize + " bytes, " + dims.width + "x" + dims.height + ") for recognition test.");
+          });
+        });
+      });
+    });
+  }
+
+  function loadRecogExisting(id) {
+    if (!id) return;
+    var photo = photoById(id);
+    if (!photo) { showToast("That photo is not in this session."); return; }
+    var file = sendFile(photo) || originalFile(photo);
+    if (!file) { showToast("The file is missing. Re-add the photo."); return; }
+    setRecogPreviewFromFile(file, {
+      name: photo.origName || photo.name,
+      type: file.type || photo.sendType || photo.origType,
+      width: photo.sendWidth || photo.width,
+      height: photo.sendHeight || photo.height,
+      source: "uploaded",
+      photoId: photo.id
+    });
+    lg("info", "recog", "Using uploaded photo " + recogState.fileName + " (" + recogState.fileType + ", " + recogState.fileSize + " bytes) for recognition test.");
+  }
+
+  function prepareRecogImage(file) {
+    var w = recogState.width || 0;
+    var h = recogState.height || 0;
+    var usePreview = file.size > ANALYZE_PREVIEW_BYTES || Math.max(w, h) > ANALYZE_PREVIEW_DIM;
+    if (!usePreview) {
+      lg("info", "recog", "Sending the original " + (file.type || "image") + " (" + file.size + " bytes) with no recompression.");
+      return Promise.resolve({ file: file, preview: false });
+    }
+    return CRSUtil.makeThumb(file, { maxDim: ANALYZE_PREVIEW_DIM }).then(function (thumb) {
+      lg("info", "recog", "analysis preview only — original is over the size limit, sending a " + thumb.width + "x" + thumb.height + " / " + thumb.blob.size + " byte JPEG preview. The source file is unchanged.");
+      return { file: new File([thumb.blob], "analysis-preview-only.jpg", { type: "image/jpeg" }), preview: true };
+    });
+  }
+
+  function recogUserText() {
+    var photo = recogState.photoId ? photoById(recogState.photoId) : null;
+    var parts = ["Analyze this single reference photo for angle and framing."];
+    parts.push("Name: " + recogState.fileName + ".");
+    if (photo) {
+      parts.push("User tags: angle=" + (photo.angle || "unset") + ", framing=" + (photo.framing || "unset") + ", notes=" + (photo.notes || "none") + ".");
+    }
+    return parts.join(" ");
+  }
+
+  function parseContentFilter(status, text, json) {
+    var msg = (json && (json.error && (json.error.message || json.error.code) || json.message)) || text || "";
+    if (status === 422 || /content safety|content_policy|not allowed by our content safety/i.test(msg)) {
+      return "Content filter blocked this model (HTTP " + status + "). The other models can still run. You can tag the image yourself in Analyze.";
+    }
+    return parseApiError(status, text, json);
+  }
+
+  function runOneRecogModel(modelId, dataUrl, imgFile) {
+    var meta = recogState.byId[modelId] || { id: modelId, pricing: {} };
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, 90000);
+    var t0 = Date.now();
+    var body = {
+      model: modelId,
+      messages: [
+        { role: "system", content: analyzePrompt() },
+        { role: "user", content: [
+          { type: "text", text: recogUserText() },
+          { type: "image_url", image_url: { url: dataUrl } }
+        ] }
+      ],
+      temperature: 0.1
+    };
+    return postJson(ANALYZE_PATH, body, currentKey(), ctrl.signal).then(function (res) {
+      return res.text().then(function (text) {
+        var json = null;
+        try { json = JSON.parse(text); } catch (e) { json = null; }
+        var ms = Date.now() - t0;
+        var usage = (json && json.usage) || null;
+        var cost = estimateModelCost(meta, usage);
+        var excerpt = (text || "").slice(0, 240);
+        lg(res.ok ? "info" : "error", "recog",
+          modelId + " HTTP " + res.status + " in " + ms + " ms. " +
+          (res.ok ? "OK" : "Excerpt: " + excerpt) +
+          (usageFromHeaders(res.headers) ? " usage=" + usageFromHeaders(res.headers) : "") +
+          " cost=" + formatPollen(cost.pollen) + (cost.estimated ? " (estimate)" : " pollen") +
+          " bytes=" + (imgFile && imgFile.size));
+        if (!res.ok) {
+          return {
+            modelId: modelId,
+            title: meta.title || modelId,
+            ok: false,
+            status: res.status,
+            ms: ms,
+            cost: cost,
+            usage: usage,
+            raw: text || "",
+            error: parseContentFilter(res.status, text, json),
+            parsed: null,
+            markedCorrect: false
+          };
+        }
+        var content = json && json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
+        if (!content && json && json.output_text) content = json.output_text;
+        var parsed = parseModelJson(content) || null;
+        if (parsed) {
+          parsed.angle = normalizeAngle(parsed.angle) || parsed.angle || "";
+          parsed.framing = normalizeFraming(parsed.framing) || parsed.framing || "";
+          parsed.occlusions = parseOcclusions(parsed.occlusions);
+        }
+        return {
+          modelId: modelId,
+          title: meta.title || modelId,
+          ok: true,
+          status: res.status,
+          ms: ms,
+          cost: cost,
+          usage: usage,
+          raw: content || text || "",
+          error: parsed ? "" : "The model replied, but the JSON could not be parsed. Raw output is below.",
+          parsed: parsed,
+          markedCorrect: false
+        };
+      });
+    }).catch(function (err) {
+      var msg = (err && err.name === "AbortError") ? "Timed out after 90s." : ((err && err.message) || "Request failed.");
+      lg("error", "recog", modelId + " failed: " + msg);
+      return {
+        modelId: modelId,
+        title: meta.title || modelId,
+        ok: false,
+        status: 0,
+        ms: Date.now() - t0,
+        cost: { pollen: 0, estimated: true },
+        usage: null,
+        raw: "",
+        error: msg,
+        parsed: null,
+        markedCorrect: false
+      };
+    }).then(function (row) {
+      clearTimeout(timer);
+      return row;
+    });
+  }
+
+  function renderRecogResults() {
+    if (!els.recogResultsGrid) return;
+    if (!recogState.results.length) {
+      if (els.recogResults) els.recogResults.hidden = true;
+      return;
+    }
+    if (els.recogResults) els.recogResults.hidden = false;
+    var totalMs = recogState.results.reduce(function (s, r) { return s + (r.ms || 0); }, 0);
+    var totalCost = recogState.results.reduce(function (s, r) { return s + ((r.cost && r.cost.pollen) || 0); }, 0);
+    var okN = recogState.results.filter(function (r) { return r.ok && r.parsed; }).length;
+    if (els.recogResultsSummary) {
+      els.recogResultsSummary.textContent = okN + " of " + recogState.results.length + " models returned parseable JSON. Combined latency " + totalMs + " ms. Combined cost " + formatPollen(totalCost) + " pollen (usage when present, otherwise an estimate).";
+    }
+    var current = getAnalyzeModel();
+    els.recogResultsGrid.innerHTML = recogState.results.map(function (r, idx) {
+      var parsed = r.parsed || {};
+      var occ = parsed.occlusions || {};
+      var cls = "recog-card" + (r.markedCorrect ? " is-correct" : "") + ((!r.ok || !r.parsed) ? " is-error" : "") + (r.modelId === current ? " is-default" : "");
+      var costLabel = formatPollen(r.cost && r.cost.pollen) + " pollen" + ((r.cost && r.cost.estimated) ? " (est.)" : "");
+      var conf = typeof parsed.confidence === "number" ? Math.round(parsed.confidence * 100) + "%" : "—";
+      var occLine = r.parsed ? ((occ.glasses ? "glasses " : "") + (occ.hat ? "hat " : "") + (occ.hands ? "hands " : "") + (occ.notes || "")).trim() || "none" : "—";
+      var usageLine = r.usage ? (toNum(r.usage.prompt_tokens || r.usage.input_tokens) + " in / " + toNum(r.usage.completion_tokens || r.usage.output_tokens) + " out") : "no usage field";
+      var body = r.parsed
+        ? "<dl><dt>Angle</dt><dd>" + escapeHtml(parsed.angle || "—") + "</dd><dt>Framing</dt><dd>" + escapeHtml(parsed.framing || "—") + "</dd><dt>Expression</dt><dd>" + escapeHtml(parsed.expression || "—") + "</dd><dt>Lighting</dt><dd>" + escapeHtml(parsed.lighting || "—") + "</dd><dt>Occlusions</dt><dd>" + escapeHtml(occLine) + "</dd><dt>Confidence</dt><dd>" + escapeHtml(conf) + "</dd></dl>"
+        : "<p class=\"hint warn-text\">" + escapeHtml(r.error || "No structured result.") + "</p>";
+      return "<article class=\"" + cls + "\" data-recog-idx=\"" + idx + "\"><h4>" + escapeHtml(r.modelId) + "</h4><p class=\"model-meta\">HTTP " + r.status + " · " + r.ms + " ms · " + escapeHtml(costLabel) + " · " + escapeHtml(usageLine) + "</p>" + body + "<details><summary>Raw output</summary><pre class=\"recog-raw\">" + escapeHtml((r.raw || "").slice(0, 4000) || r.error || "") + "</pre></details><div class=\"card-actions\"><button type=\"button\" class=\"btn btn-secondary btn-sm\" data-recog-correct=\"" + idx + "\">" + (r.markedCorrect ? "Correct ✓" : "This one was correct") + "</button><button type=\"button\" class=\"btn btn-primary btn-sm\" data-recog-default=\"" + idx + "\">Use as Analyze default</button></div></article>";
+    }).join("");
+  }
+
+  function runRecognitionTest() {
+    if (recogState.running) return Promise.resolve();
+    if (!requireKey()) return Promise.resolve();
+    if (!recogState.file) { showToast("Load one image first."); return Promise.resolve(); }
+    var ids = selectedRecogIds();
+    if (!ids.length) { showToast("Check at least one vision model."); return Promise.resolve(); }
+    var paid = ids.filter(function (id) { return recogState.byId[id] && recogState.byId[id].paidOnly; });
+    if (paid.length) {
+      lg("info", "recog", "Selection includes paid-only model(s): " + paid.join(", ") + ". Those need Paid Pollen.");
+    }
+    recogState.running = true;
+    if (els.recogRun) { els.recogRun.disabled = true; els.recogRun.classList.add("spin"); }
+    setNotice(els.recogNote, "Running " + ids.length + " model" + (ids.length === 1 ? "" : "s") + " on this image…", false);
+    recogState.results = [];
+    renderRecogResults();
+    var tAll = Date.now();
+    return prepareRecogImage(recogState.file).then(function (prep) {
+      return fileToDataUrl(prep.file).then(function (dataUrl) {
+        var chain = Promise.resolve();
+        ids.forEach(function (id) {
+          chain = chain.then(function () {
+            setNotice(els.recogNote, "Running " + id + "…", false);
+            return runOneRecogModel(id, dataUrl, prep.file).then(function (row) {
+              recogState.results.push(row);
+              renderRecogResults();
+              return row;
+            });
+          });
+        });
+        return chain;
+      });
+    }).then(function () {
+      var totalCost = recogState.results.reduce(function (s, r) { return s + ((r.cost && r.cost.pollen) || 0); }, 0);
+      var okN = recogState.results.filter(function (r) { return r.ok; }).length;
+      var ms = Date.now() - tAll;
+      lg("info", "recog", "Recognition test finished: " + okN + "/" + recogState.results.length + " HTTP-ok in " + ms + " ms, combined cost " + formatPollen(totalCost) + " pollen, file " + recogState.fileName + ".");
+      setNotice(els.recogNote, "Done. Mark which model was correct, or set one as the Analyze default.", false);
+      showToast("Recognition test finished.");
+    }).catch(function (err) {
+      var msg = (err && err.message) || "Recognition test failed.";
+      lg("error", "recog", msg);
+      setNotice(els.recogNote, msg, true);
+      showToast(msg);
+    }).then(function () {
+      recogState.running = false;
+      if (els.recogRun) { els.recogRun.disabled = false; els.recogRun.classList.remove("spin"); }
+    });
+  }
+
+  function openRecognitionTest() {
+    fillRecogExisting();
+    updateRecogDefaultLabel();
+    updateAnalyzeCostHint();
+    if (!recogState.catalog.length) loadVisionCatalog().catch(function () {});
+    else {
+      renderRecogModelList();
+      if (els.recogCatalogMeta && recogState.fetchedAt) {
+        els.recogCatalogMeta.textContent = recogState.catalog.length + " vision models · fetched " + recogState.fetchedAt.replace("T", " ").slice(0, 19) + " UTC.";
+      }
+    }
+    if (!recogState.file && els.recogPreviewEmpty) els.recogPreviewEmpty.hidden = false;
   }
 
   function usageFromHeaders(headers) {
@@ -994,18 +1733,11 @@
         (photo.sendWidth || photo.width) + "×" + (photo.sendHeight || photo.height) + " · " +
         CRSUtil.formatMb(photo.sendSize || photo.origSize) + " (full-quality send file)";
     }
-    if (els.analyzeShot) {
-      els.analyzeShot.innerHTML = SHOTS.map(function (s) {
-        var sel = (photo.analysis && photo.analysis.shotId) || shotFromTags(photo);
-        return "<option value=\"" + s.id + "\"" + (s.id === sel ? " selected" : "") + ">" + escapeHtml(s.label) + "</option>";
-      }).join("");
-    }
-    if (els.analyzeCaption) {
-      els.analyzeCaption.value = (photo.analysis && photo.analysis.caption) || [photo.angle, photo.framing, photo.notes].filter(Boolean).join(" · ");
-    }
-    if (els.analyzeResult) els.analyzeResult.hidden = !(photo.analysis && (photo.analysis.caption || photo.analysis.shotId));
+    paintAnalyzeForm(photo);
+    if (els.analyzeResult) els.analyzeResult.hidden = !(photo.analysis && (photo.analysis.caption || photo.analysis.shotId || photo.analysis.angle));
     if (els.analyzeApprove) els.analyzeApprove.disabled = false;
     setNotice(els.analyzeNote, "", false);
+    updateAnalyzeCostHint();
     if (els.identityLine) {
       if (state.identity) { els.identityLine.hidden = false; els.identityLine.textContent = "Identity: " + state.identity; }
       else els.identityLine.hidden = true;
@@ -1022,14 +1754,15 @@
     els.analyzeBtn.classList.add("spin");
     setNotice(els.analyzeNote, "Analyzing this image…", false);
 
+    var analyzeModel = getAnalyzeModel();
     var usePreview = file.size > ANALYZE_PREVIEW_BYTES || Math.max(photo.sendWidth || photo.width || 0, photo.sendHeight || photo.height || 0) > ANALYZE_PREVIEW_DIM;
     var ready = usePreview
       ? CRSUtil.makeThumb(file, { maxDim: ANALYZE_PREVIEW_DIM }).then(function (t) {
-          lg("info", "analyze", "analysis preview only — sending a " + t.width + "x" + t.height + " / " + t.blob.size + " byte JPEG preview to " + ANALYZE_MODEL + " for " + photo.origName + ". The Flux send file is unchanged (" + file.type + ", " + file.size + " bytes).");
+          lg("info", "analyze", "analysis preview only — sending a " + t.width + "x" + t.height + " / " + t.blob.size + " byte JPEG preview to " + analyzeModel + " for " + photo.origName + ". The Flux send file is unchanged (" + file.type + ", " + file.size + " bytes).");
           return new File([t.blob], "analysis-preview-only.jpg", { type: "image/jpeg" });
         })
       : Promise.resolve(file).then(function (f) {
-          lg("info", "analyze", "Sending the full " + (f.type || "image") + " (" + f.size + " bytes) to " + ANALYZE_MODEL + " for " + photo.origName + ". Not a downscaled Flux copy.");
+          lg("info", "analyze", "Sending the full " + (f.type || "image") + " (" + f.size + " bytes) to " + analyzeModel + " for " + photo.origName + ". Not a downscaled Flux copy.");
           return f;
         });
 
@@ -1039,7 +1772,7 @@
     return ready.then(function (imgFile) {
       return fileToDataUrl(imgFile).then(function (dataUrl) {
         var body = {
-          model: ANALYZE_MODEL,
+          model: analyzeModel,
           messages: [
             { role: "system", content: analyzePrompt() },
             { role: "user", content: [
@@ -1047,7 +1780,7 @@
               { type: "image_url", image_url: { url: dataUrl } }
             ] }
           ],
-          temperature: 0.2
+          temperature: 0.1
         };
         return postJson(ANALYZE_PATH, body, currentKey(), ctrl.signal).then(function (res) {
           return res.text().then(function (text) {
@@ -1060,23 +1793,14 @@
             if (!res.ok) throw new Error(parseApiError(res.status, text, json));
             var content = json && json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
             var parsed = parseModelJson(content) || {};
-            photo.analysis = {
-              shotId: normalizeShotId(parsed.shotId) || shotFromTags(photo),
-              angle: parsed.angle || photo.angle,
-              framing: parsed.framing || photo.framing,
-              caption: parsed.qualityNotes || parsed.caption || "",
-              tags: parsed.tags || [],
-              approved: false,
-              rawOk: true
-            };
-            if (parsed.identity && !state.identity) state.identity = String(parsed.identity);
-            if (parsed.classWord) state.classWord = String(parsed.classWord);
-            if (parsed.angle && !photo.angle) photo.angle = String(parsed.angle).toLowerCase();
-            if (parsed.framing && !photo.framing) photo.framing = String(parsed.framing).toLowerCase();
-            if (els.analyzeShot) els.analyzeShot.value = photo.analysis.shotId;
-            if (els.analyzeCaption) els.analyzeCaption.value = photo.analysis.caption;
+            var usage = json && json.usage;
+            var cost = estimateModelCost(recogState.byId[analyzeModel], usage);
+            lg("info", "analyze", analyzeModel + " parsed analysis for " + photo.origName + ". cost=" + formatPollen(cost.pollen) + (cost.estimated ? " (estimate)" : " pollen") + ".");
+            applyParsedAnalysis(photo, parsed);
+            photo.analysis.approved = false;
+            paintAnalyzeForm(photo);
             if (els.analyzeResult) els.analyzeResult.hidden = false;
-            setNotice(els.analyzeNote, "Analysis ready. Approve or edit, then continue.", false);
+            setNotice(els.analyzeNote, "Analysis ready from " + analyzeModel + ". Approve or edit, then continue.", false);
             showToast("Analysis ready for " + photo.name + ".");
             return photo;
           });
@@ -1104,9 +1828,21 @@
 
   function readAnalyzeForm(photo) {
     if (!photo) return;
-    if (!photo.analysis) photo.analysis = { shotId: shotFromTags(photo), caption: "", tags: [], approved: false };
+    if (!photo.analysis) photo.analysis = { shotId: shotFromTags(photo), caption: "", tags: [], approved: false, occlusions: parseOcclusions({}) };
+    if (els.analyzeAngle) photo.analysis.angle = els.analyzeAngle.value || photo.analysis.angle || "";
+    if (els.analyzeFraming) photo.analysis.framing = els.analyzeFraming.value || photo.analysis.framing || "";
     if (els.analyzeShot) photo.analysis.shotId = els.analyzeShot.value || photo.analysis.shotId;
+    if (els.analyzeExpression) photo.analysis.expression = els.analyzeExpression.value.trim();
+    if (els.analyzeLighting) photo.analysis.lighting = els.analyzeLighting.value.trim();
+    photo.analysis.occlusions = parseOcclusions({
+      glasses: !!(els.analyzeOccGlasses && els.analyzeOccGlasses.checked),
+      hat: !!(els.analyzeOccHat && els.analyzeOccHat.checked),
+      hands: !!(els.analyzeOccHands && els.analyzeOccHands.checked),
+      notes: (photo.analysis.occlusions && photo.analysis.occlusions.notes) || ""
+    });
     if (els.analyzeCaption) photo.analysis.caption = els.analyzeCaption.value.trim();
+    if (photo.analysis.angle) photo.angle = photo.analysis.angle;
+    if (photo.analysis.framing) photo.framing = photo.analysis.framing;
   }
 
   function afterAllApproved() {
@@ -1577,6 +2313,7 @@
       els.reviewTitle.textContent = "Review image " + (list.length ? state.reviewIndex + 1 : 0) + " of " + list.length;
     }
     if (state.stage === 4) renderSelect();
+    if (state.stage === "test") fillRecogExisting();
   }
 
   function resetAll() {
@@ -1800,6 +2537,46 @@
     if (els.analyzeResult) els.analyzeResult.hidden = false;
     if (els.analyzeCaption) els.analyzeCaption.focus();
   });
+  if (els.toRecogFromAnalyze) els.toRecogFromAnalyze.addEventListener("click", function (e) {
+    e.preventDefault();
+    setStage("test");
+  });
+  if (els.recogPickBtn) els.recogPickBtn.addEventListener("click", function () { if (els.recogFileInput) els.recogFileInput.click(); });
+  if (els.recogFileInput) els.recogFileInput.addEventListener("change", function () {
+    loadRecogLocalFile(els.recogFileInput.files);
+    els.recogFileInput.value = "";
+  });
+  if (els.recogExisting) els.recogExisting.addEventListener("change", function () {
+    loadRecogExisting(els.recogExisting.value);
+  });
+  if (els.recogRefresh) els.recogRefresh.addEventListener("click", function () {
+    loadVisionCatalog().then(function () { showToast("Catalog refreshed."); }).catch(function () {});
+  });
+  if (els.recogRecommend) els.recogRecommend.addEventListener("click", setRecommendedModels);
+  if (els.recogClear) els.recogClear.addEventListener("click", clearRecogSelection);
+  ["recogOfficial", "recogHidePaid", "recogHideDown"].forEach(function (k) {
+    if (els[k]) els[k].addEventListener("change", renderRecogModelList);
+  });
+  if (els.recogSearch) els.recogSearch.addEventListener("input", renderRecogModelList);
+  if (els.recogModelList) els.recogModelList.addEventListener("change", function () { recogState._userTouched = true; });
+  if (els.recogRun) els.recogRun.addEventListener("click", runRecognitionTest);
+  if (els.recogResetDefault) els.recogResetDefault.addEventListener("click", resetAnalyzeModel);
+  if (els.recogResultsGrid) els.recogResultsGrid.addEventListener("click", function (e) {
+    var correct = e.target.closest("[data-recog-correct]");
+    var def = e.target.closest("[data-recog-default]");
+    if (correct) {
+      var i = Number(correct.getAttribute("data-recog-correct"));
+      if (recogState.results[i]) {
+        recogState.results[i].markedCorrect = !recogState.results[i].markedCorrect;
+        lg("info", "recog", (recogState.results[i].markedCorrect ? "Marked correct: " : "Unmarked: ") + recogState.results[i].modelId);
+        renderRecogResults();
+      }
+    }
+    if (def) {
+      var j = Number(def.getAttribute("data-recog-default"));
+      if (recogState.results[j]) setAnalyzeModel(recogState.results[j].modelId);
+    }
+  });
   if (els.confirmSelect) els.confirmSelect.addEventListener("click", confirmSelect);
   if (els.generateBtn) els.generateBtn.addEventListener("click", runGenerate);
   if (els.runAllBtn) els.runAllBtn.addEventListener("click", runAllRemaining);
@@ -1855,7 +2632,11 @@
 
   document.addEventListener("click", function (e) {
     var gotoBtn = e.target.closest("[data-goto]");
-    if (gotoBtn) { setStage(Number(gotoBtn.getAttribute("data-goto"))); return; }
+    if (gotoBtn) {
+      var rawGoto = gotoBtn.getAttribute("data-goto");
+      setStage(rawGoto === "test" ? "test" : Number(rawGoto));
+      return;
+    }
     var remove = e.target.closest("[data-remove]");
     if (remove) { removePhoto(remove.getAttribute("data-remove")); return; }
     var accept = e.target.closest("[data-accept]");
@@ -1931,11 +2712,29 @@
     generateOne: generateOne,
     sendFile: function (id) { return sendFile(photoById(id) || currentReviewPhoto()); },
     originalFile: function (id) { return originalFile(photoById(id) || currentReviewPhoto()); },
-    setFallbackKey: setFallbackKey
+    setFallbackKey: setFallbackKey,
+    getAnalyzeModel: getAnalyzeModel,
+    setAnalyzeModel: setAnalyzeModel,
+    runRecognitionTest: runRecognitionTest,
+    getRecogState: function () {
+      return {
+        fileName: recogState.fileName,
+        fileType: recogState.fileType,
+        fileSize: recogState.fileSize,
+        results: recogState.results,
+        catalogCount: recogState.catalog.length,
+        selected: selectedRecogIds()
+      };
+    },
+    loadVisionCatalog: loadVisionCatalog
   };
 
-  lg("info", "boot", "Character Reference Studio v" + VERSION + " ready.");
+  lg("info", "boot", "Character Reference Studio v" + VERSION + " ready. Analyze model: " + getAnalyzeModel() + ".");
+  fillClassSelect(els.analyzeAngle, ANGLE_CLASSES);
+  fillClassSelect(els.analyzeFraming, FRAMING_CLASSES);
+  updateAnalyzeCostHint();
+  updateRecogDefaultLabel();
   initAuth();
-  restoreFromIdb().then(function () { render(); });
+  restoreFromIdb().then(function () { render(); fillRecogExisting(); });
   render();
 })();
