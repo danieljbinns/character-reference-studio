@@ -87,7 +87,7 @@
       "consent", "drop", "file-input", "pick-btn", "intake-note", "photo-count", "clear-photos",
       "photo-grid", "to-review", "stage1-hint",
       "review-title", "review-stage", "review-canvas", "crop-box",
-      "review-rotate-left", "review-rotate-right", "review-reset-crop",
+      "review-rotate-left", "review-rotate-right", "review-reset-crop", "review-ai-crop", "review-bg-remove",
       "size-frame", "size-frame-type", "size-frame-dims", "size-frame-bytes", "size-frame-limits", "size-frame-status",
       "overlimit-box", "overlimit-actions", "keep-full-btn", "shrink-for-api-btn",
       "review-name", "angle-chips", "framing-chips", "review-notes", "review-hint",
@@ -108,7 +108,7 @@
       "goal-fill", "goal-count", "goal-slots", "gen-shot", "gen-next-hint", "provider-row",
       "cost-estimate", "manual-box", "manual-prompt", "copy-prompt-btn", "manual-upload",
       "generate-btn", "run-all-btn", "gen-notice", "results-empty", "results",
-      "log-list", "done-banner", "export-btn", "export-btn-always", "reset-btn",
+      "log-list", "done-banner", "export-btn", "export-btn-always", "reset-btn", "global-reset",
       "live-log", "save-status", "copy-log-btn", "download-log-btn"
     ];
     ids.forEach(function (id) {
@@ -3169,6 +3169,72 @@
   if (els.reviewRotateLeft) els.reviewRotateLeft.addEventListener("click", function () { rotateReview(-1); });
   if (els.reviewRotateRight) els.reviewRotateRight.addEventListener("click", function () { rotateReview(1); });
   if (els.reviewResetCrop) els.reviewResetCrop.addEventListener("click", resetCrop);
+  if (els.reviewAiCrop) els.reviewAiCrop.addEventListener("click", function () {
+    var photo = currentReviewPhoto();
+    if (!photo) return;
+    var key = currentKey();
+    if (!key) { showToast("Connect a Pollinations key for AI crop."); return; }
+    showToast("Asking AI for crop…");
+    var file = originalFile(photo);
+    prepareVisionFile(file, photo.width, photo.height, "review-crop").then(function (prep) {
+      return fileToDataUrl(prep.file).then(function (dataUrl) {
+        var prompt = "Return only JSON. Suggest a crop rectangle (0-1 fractions) that keeps the person, prefers the face and upper body if visible, and leaves a small margin. Format: {\"x\":0.1,\"y\":0.05,\"w\":0.8,\"h\":0.9,\"reason\":\"...\"}";
+        return runOneRecogModel(getAnalyzeModel(), dataUrl, prep.file, { text: prompt, event: "review-crop" }).then(function (res) {
+          var text = (res && (res.raw || res.text)) || "";
+          var m = text.match(/\{[\s\S]*\}/);
+          if (m) {
+            try {
+              var j = JSON.parse(m[0]);
+              reviewCrop = {
+                x: Math.max(0, Math.min(0.9, Number(j.x) || 0)),
+                y: Math.max(0, Math.min(0.9, Number(j.y) || 0)),
+                w: Math.max(0.1, Math.min(1, Number(j.w) || 1)),
+                h: Math.max(0.1, Math.min(1, Number(j.h) || 1))
+              };
+              placeBox(els.cropBox, reviewCrop);
+              updateSizeFrame(photo);
+              showToast("AI crop applied. Drag handles to override.");
+              return;
+            } catch (e) {}
+          }
+          showToast("AI reply unclear. Drag the crop box yourself.");
+        });
+      });
+    }).catch(function (err) { showToast("AI crop failed: " + (err && err.message || err)); });
+  });
+  if (els.reviewBgRemove) els.reviewBgRemove.addEventListener("click", function () {
+    var photo = currentReviewPhoto();
+    if (!photo) return;
+    var key = currentKey();
+    if (!key) { showToast("Connect a Pollinations key for background removal."); return; }
+    showToast("Removing background…");
+    var file = originalFile(photo);
+    var form = new FormData();
+    form.append("image", file, photo.origName || "photo.jpg");
+    form.append("prompt", "Replace the background with a plain light grey studio seamless. Keep the person exactly the same, including face, hair, clothing, and pose. Do not crop.");
+    form.append("model", GENERATE_MODEL);
+    fetch(GEN_URL + EDIT_PATH, {
+      method: "POST",
+      headers: { Authorization: "Bearer " + key },
+      body: form
+    }).then(function (res) {
+      return res.text().then(function (text) {
+        if (!res.ok) throw new Error("Background remove failed: HTTP " + res.status);
+        var json = null;
+        try { json = JSON.parse(text); } catch (e) {}
+        var img = extractImageFromEdit(json);
+        if (!img || !img.dataUrl) throw new Error("No image returned.");
+        var blob = dataUrlToBlob(img.dataUrl);
+        fileMap["orig:" + photo.id] = blob;
+        photo.origName = (photo.origName || "photo").replace(/\.\w+$/, "") + "-nobg.png";
+        paintReviewCanvas(photo, reviewRotation);
+        showToast("Background replaced with grey. Review and Save.");
+      });
+    }).catch(function (err) { showToast(err.message || "Background remove failed."); });
+  });
+  if (els.globalReset) els.globalReset.addEventListener("click", function () {
+    if (confirm("Reset everything and return to Upload?")) resetAll();
+  });
   if (els.reviewBack) els.reviewBack.addEventListener("click", reviewBack);
   if (els.reviewExclude) els.reviewExclude.addEventListener("click", reviewExclude);
   if (els.reviewSave) els.reviewSave.addEventListener("click", function () { saveReview(currentReviewPhoto()); });
