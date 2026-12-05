@@ -751,17 +751,30 @@
     return CRSUtil.decodeToBitmap(file).then(function (bmp) {
       var sw = bmp.width, sh = bmp.height;
       var rot = CRSUtil.rotatedSize(sw, sh, rotation);
-      canvas.width = rot.width;
-      canvas.height = rot.height;
+      var stage = els.reviewStage;
+      var parent = stage && stage.parentElement;
+      var availW = parent ? Math.min(480, parent.clientWidth || 480) : 420;
+      var availH = Math.min(640, Math.max(320, window.innerHeight - 260));
+      var scale = Math.min(availW / rot.width, availH / rot.height, 1);
+      canvas.width = Math.max(1, Math.round(rot.width * scale));
+      canvas.height = Math.max(1, Math.round(rot.height * scale));
       var ctx = canvas.getContext("2d");
       ctx.save();
       var r = ((rotation % 360) + 360) % 360;
-      if (r === 90) { ctx.translate(sh, 0); ctx.rotate(Math.PI / 2); }
-      else if (r === 180) { ctx.translate(sw, sh); ctx.rotate(Math.PI); }
-      else if (r === 270) { ctx.translate(0, sw); ctx.rotate(-Math.PI / 2); }
+      if (r === 90) { ctx.translate(canvas.height, 0); ctx.rotate(Math.PI / 2); ctx.scale(scale, scale); }
+      else if (r === 180) { ctx.translate(canvas.width, canvas.height); ctx.rotate(Math.PI); ctx.scale(scale, scale); }
+      else if (r === 270) { ctx.translate(0, canvas.width); ctx.rotate(-Math.PI / 2); ctx.scale(scale, scale); }
+      else { ctx.scale(scale, scale); }
       ctx.drawImage(bmp._img || bmp, 0, 0, sw, sh);
       ctx.restore();
       if (bmp.close) bmp.close();
+      if (stage) {
+        stage.style.position = "relative";
+        stage.style.width = canvas.width + "px";
+        stage.style.height = canvas.height + "px";
+        stage.style.maxWidth = "100%";
+        stage.style.overflow = "hidden";
+      }
       photo.width = photo.width || sw;
       photo.height = photo.height || sh;
       placeBox(els.cropBox, reviewCrop);

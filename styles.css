@@ -750,7 +750,7 @@ main { max-width: 1100px; margin: 0 auto; padding: 18px clamp(16px, 4vw, 40px) 4
   background: #1c1915;
   border-radius: 12px;
   overflow: auto;
-  max-height: min(62vh, 640px);
+  max-height: min(55vh, 520px);
   display: grid;
   place-items: center;
 }
@@ -760,10 +760,11 @@ main { max-width: 1100px; margin: 0 auto; padding: 18px clamp(16px, 4vw, 40px) 4
   margin: 12px;
   line-height: 0;
   touch-action: none;
+  max-width: 100%;
 }
 .prep-stage canvas {
   display: block;
-  max-width: min(840px, 72vw);
+  max-width: min(480px, 100%);
   height: auto;
   background: repeating-conic-gradient(#2a2622 0 25%, #1c1915 0 50%) 0 0 / 16px 16px;
 }
