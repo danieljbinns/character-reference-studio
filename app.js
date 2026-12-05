@@ -99,7 +99,7 @@
       "nav-test", "recog-preview", "recog-preview-empty", "recog-file-meta", "recog-pick-btn", "recog-file-input",
       "nav-cropcheck", "cc-drop", "cc-file-input", "cc-pick-btn", "cc-intake-note", "cc-review",
       "cc-review-stage", "cc-review-canvas", "cc-crop-box", "cc-size-frame", "cc-size-type", "cc-size-dims", "cc-size-bytes", "cc-size-status",
-      "cc-rotate-left", "cc-rotate-right", "cc-reset-crop", "cc-ai-suggest", "cc-download-orig", "cc-download-crop", "cc-prev", "cc-next", "cc-counter", "cc-log",
+      "cc-rotate-left", "cc-rotate-right", "cc-reset-crop", "cc-ai-suggest", "cc-download-orig", "cc-download-crop", "cc-prev", "cc-next", "cc-reset", "cc-counter", "cc-log",
       "recog-existing", "recog-refresh", "recog-recommend", "recog-clear", "recog-official", "recog-hide-paid",
       "recog-hide-down", "recog-search", "recog-model-list", "recog-catalog-meta", "recog-default", "recog-default-id",
       "recog-run", "recog-reset-default", "recog-mode-single", "recog-mode-bench", "recog-single-run", "bench-source", "bench-synth-n", "bench-own-n", "bench-source-hint", "bench-concurrency", "bench-estimate", "bench-run", "bench-stop", "bench-progress", "bench-note", "bench-results", "bench-summary", "bench-leaderboard", "bench-set-default", "bench-export-json", "bench-export-csv", "bench-matrix-model", "bench-matrix", "bench-highlights", "rule-threshold", "rule-second", "rule-second-model", "rule-models", "recog-note", "recog-results", "recog-results-summary", "recog-results-grid",
@@ -3652,6 +3652,18 @@
   });
   if (els.ccNext) els.ccNext.addEventListener("click", function () {
     if (ccIndex < ccQueue.length - 1) { ccIndex++; ccShowCurrent(); }
+  });
+  if (els.ccReset) els.ccReset.addEventListener("click", function () {
+    ccQueue = [];
+    ccIndex = 0;
+    ccPhoto = null;
+    ccRotation = 0;
+    ccCrop = { x: 0, y: 0, w: 1, h: 1 };
+    if (els.ccReview) els.ccReview.hidden = true;
+    if (els.ccCounter) els.ccCounter.textContent = "";
+    if (els.ccLog) els.ccLog.textContent = "";
+    if (els.ccIntakeNote) els.ccIntakeNote.hidden = true;
+    ccLog("Reset. Drop or choose photos to start again.");
   });
   var ccCropDrag = null;
   function onCcCropDown(e) {
