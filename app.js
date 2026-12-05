@@ -3490,21 +3490,26 @@
     img.onload = function () {
       var c = els.ccReviewCanvas;
       var ctx = c.getContext("2d");
-      var maxW = 380, maxH = 480;
-      var scale = Math.min(maxW / img.width, maxH / img.height, 1);
+      var stage = els.ccReviewStage;
+      var parent = stage && stage.parentElement;
+      var availW = parent ? Math.min(420, parent.clientWidth || 420) : 380;
+      var availH = Math.min(520, Math.max(280, window.innerHeight - 280));
+      var scale = Math.min(availW / img.width, availH / img.height, 1);
       c.width = Math.max(1, Math.round(img.width * scale));
       c.height = Math.max(1, Math.round(img.height * scale));
       ctx.drawImage(img, 0, 0, c.width, c.height);
-      if (els.ccReviewStage) {
-        els.ccReviewStage.style.position = "relative";
-        els.ccReviewStage.style.width = c.width + "px";
-        els.ccReviewStage.style.height = c.height + "px";
+      if (stage) {
+        stage.style.position = "relative";
+        stage.style.width = c.width + "px";
+        stage.style.height = c.height + "px";
+        stage.style.maxWidth = "100%";
+        stage.style.overflow = "hidden";
       }
       if (els.ccCropBox) {
         placeBox(els.ccCropBox, ccCrop);
         els.ccCropBox.style.display = "block";
       }
-      ccLog("Canvas drawn " + c.width + "×" + c.height);
+      ccLog("Canvas drawn " + c.width + "×" + c.height + " (fit " + Math.round(availW) + "×" + Math.round(availH) + ")");
     };
     img.onerror = function () {
       ccLog("Image failed to load into canvas");
