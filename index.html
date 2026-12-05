@@ -381,14 +381,14 @@
     <section id="stage-cropcheck" class="panel" data-stage="cropcheck" hidden>
       <header class="panel-head">
         <h2>Crop Check</h2>
-        <p>Temporary first step: upload one image, validate size, crop manually or with AI suggest, then download original and cropped. Logs everything. Existing pipeline unchanged.</p>
+        <p>Upload one or many. AI recommends a crop for each, then you review and override one by one. Existing pipeline unchanged.</p>
       </header>
 
       <div class="drop" id="cc-drop">
-        <input type="file" id="cc-file-input" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif" hidden>
-        <p class="drop-title">Add one photo</p>
-        <p class="drop-help">Drop or choose a single image to test upload and crop.</p>
-        <button type="button" class="btn btn-primary" id="cc-pick-btn">Choose file</button>
+        <input type="file" id="cc-file-input" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif" multiple hidden>
+        <p class="drop-title">Add photos</p>
+        <p class="drop-help">Drop or choose one or many images. AI will suggest a crop for each.</p>
+        <button type="button" class="btn btn-primary" id="cc-pick-btn">Choose files</button>
       </div>
       <p id="cc-intake-note" class="banner warn" hidden></p>
 
@@ -423,8 +423,9 @@
               <button type="button" class="btn btn-ghost btn-sm" id="cc-ai-suggest">AI suggest crop</button>
             </div>
             <div class="toolbar">
-              <button type="button" class="btn btn-primary btn-sm" id="cc-download-orig">Download original</button>
-              <button type="button" class="btn btn-primary btn-sm" id="cc-download-crop">Download cropped</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="cc-prev">Previous</button>
+              <button type="button" class="btn btn-primary btn-sm" id="cc-next">Next</button>
+              <span id="cc-counter" class="hint"></span>
             </div>
             <p id="cc-log" class="hint"></p>
           </div>

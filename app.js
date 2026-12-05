@@ -99,7 +99,7 @@
       "nav-test", "recog-preview", "recog-preview-empty", "recog-file-meta", "recog-pick-btn", "recog-file-input",
       "nav-cropcheck", "cc-drop", "cc-file-input", "cc-pick-btn", "cc-intake-note", "cc-review",
       "cc-review-stage", "cc-review-canvas", "cc-crop-box", "cc-size-frame", "cc-size-type", "cc-size-dims", "cc-size-bytes", "cc-size-status",
-      "cc-rotate-left", "cc-rotate-right", "cc-reset-crop", "cc-ai-suggest", "cc-download-orig", "cc-download-crop", "cc-log",
+      "cc-rotate-left", "cc-rotate-right", "cc-reset-crop", "cc-ai-suggest", "cc-download-orig", "cc-download-crop", "cc-prev", "cc-next", "cc-counter", "cc-log",
       "recog-existing", "recog-refresh", "recog-recommend", "recog-clear", "recog-official", "recog-hide-paid",
       "recog-hide-down", "recog-search", "recog-model-list", "recog-catalog-meta", "recog-default", "recog-default-id",
       "recog-run", "recog-reset-default", "recog-mode-single", "recog-mode-bench", "recog-single-run", "bench-source", "bench-synth-n", "bench-own-n", "bench-source-hint", "bench-concurrency", "bench-estimate", "bench-run", "bench-stop", "bench-progress", "bench-note", "bench-results", "bench-summary", "bench-leaderboard", "bench-set-default", "bench-export-json", "bench-export-csv", "bench-matrix-model", "bench-matrix", "bench-highlights", "rule-threshold", "rule-second", "rule-second-model", "rule-models", "recog-note", "recog-results", "recog-results-summary", "recog-results-grid",
@@ -3459,7 +3459,9 @@
     loadVisionCatalog: loadVisionCatalog
   };
 
-  // Crop Check temporary first step
+  // Crop Check: multi-file queue, AI suggest, manual override
+  var ccQueue = [];
+  var ccIndex = 0;
   var ccPhoto = null;
   var ccRotation = 0;
   var ccCrop = { x: 0, y: 0, w: 1, h: 1 };
@@ -3517,41 +3519,60 @@
     img.src = URL.createObjectURL(ccPhoto.file);
   }
 
-  function ccLoadFile(file) {
-    if (!file) return;
-    CRSUtil.readHeader(file).then(function (header) {
-      var sniff = CRSUtil.sniffImageType(file, header);
-      if (!sniff.accepted) {
-        if (els.ccIntakeNote) { els.ccIntakeNote.hidden = false; els.ccIntakeNote.textContent = "Unsupported type: " + (sniff.label || "unknown"); }
-        ccLog("Rejected: " + (sniff.label || "unsupported"));
-        return;
-      }
-      return CRSUtil.decodeToBitmap(file).then(function (bmp) {
-        ccPhoto = {
-          file: file,
-          origName: file.name,
-          origSize: file.size,
-          typeLabel: sniff.label || "image",
-          width: bmp.width,
-          height: bmp.height
-        };
-        ccRotation = 0;
-        ccCrop = { x: 0, y: 0, w: 1, h: 1 };
-        if (els.ccReview) els.ccReview.hidden = false;
-        if (els.ccIntakeNote) els.ccIntakeNote.hidden = true;
-        ccDraw();
-        ccRenderSize();
-        ccLog("Loaded " + file.name + " · " + bmp.width + "×" + bmp.height);
-      });
-    }).catch(function (err) {
-      ccLog("Load failed: " + (err && err.message || err));
+  function ccUpdateCounter() {
+    if (els.ccCounter) els.ccCounter.textContent = ccQueue.length ? ((ccIndex + 1) + " of " + ccQueue.length) : "";
+  }
+
+  function ccShowCurrent() {
+    ccPhoto = ccQueue[ccIndex] || null;
+    if (!ccPhoto) return;
+    ccRotation = ccPhoto.rotation || 0;
+    ccCrop = ccPhoto.crop || { x: 0, y: 0, w: 1, h: 1 };
+    if (els.ccReview) els.ccReview.hidden = false;
+    ccDraw();
+    ccRenderSize();
+    ccUpdateCounter();
+  }
+
+  function ccLoadFiles(fileList) {
+    var list = Array.prototype.slice.call(fileList || []);
+    if (!list.length) return;
+    ccQueue = [];
+    ccIndex = 0;
+    var jobs = list.map(function (file) {
+      return CRSUtil.readHeader(file).then(function (header) {
+        var sniff = CRSUtil.sniffImageType(file, header);
+        if (!sniff.accepted) {
+          ccLog("Skipped " + file.name + ": unsupported");
+          return null;
+        }
+        return CRSUtil.decodeToBitmap(file).then(function (bmp) {
+          return {
+            file: file,
+            origName: file.name,
+            origSize: file.size,
+            typeLabel: sniff.label || "image",
+            width: bmp.width,
+            height: bmp.height,
+            rotation: 0,
+            crop: { x: 0, y: 0, w: 1, h: 1 }
+          };
+        });
+      }).catch(function () { return null; });
+    });
+    Promise.all(jobs).then(function (items) {
+      ccQueue = items.filter(Boolean);
+      if (!ccQueue.length) { ccLog("No usable images"); return; }
+      ccIndex = 0;
+      ccShowCurrent();
+      ccLog("Loaded " + ccQueue.length + " image" + (ccQueue.length === 1 ? "" : "s") + ". Use AI suggest or drag the box.");
     });
   }
 
   if (els.ccPickBtn && els.ccFileInput) {
     els.ccPickBtn.addEventListener("click", function () { els.ccFileInput.click(); });
     els.ccFileInput.addEventListener("change", function () {
-      ccLoadFile(els.ccFileInput.files && els.ccFileInput.files[0]);
+      ccLoadFiles(els.ccFileInput.files);
       els.ccFileInput.value = "";
     });
   }
@@ -3560,7 +3581,7 @@
     els.ccDrop.addEventListener("drop", function (e) {
       e.preventDefault();
       var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-      if (f) ccLoadFile(f);
+      if (f) ccLoadFiles(f);
     });
   }
   if (els.ccResetCrop) els.ccResetCrop.addEventListener("click", function () {
@@ -3582,10 +3603,55 @@
     ccLog("Rotated right.");
   });
   if (els.ccAiSuggest) els.ccAiSuggest.addEventListener("click", function () {
-    ccCrop = { x: 0.1, y: 0.05, w: 0.8, h: 0.9 };
-    ccDraw();
-    ccRenderSize();
-    ccLog("AI suggest applied (centered tight crop).");
+    if (!ccPhoto) return;
+    var key = currentKey();
+    if (!key) {
+      ccCrop = { x: 0.08, y: 0.04, w: 0.84, h: 0.92 };
+      if (ccPhoto) ccPhoto.crop = ccCrop;
+      ccDraw();
+      ccRenderSize();
+      ccLog("No key — applied centered crop. Connect a key for AI recommend.");
+      return;
+    }
+    ccLog("Asking AI for crop…");
+    prepareVisionFile(ccPhoto.file, ccPhoto.width, ccPhoto.height, "cropcheck").then(function (prep) {
+      return fileToDataUrl(prep.file).then(function (dataUrl) {
+        var prompt = "Return only JSON. Suggest a crop rectangle (0-1) that keeps the person, prefers face and upper body if present, and leaves a small margin. Format: {\"x\":0.1,\"y\":0.05,\"w\":0.8,\"h\":0.9,\"reason\":\"...\"}";
+        return runOneRecogModel(getAnalyzeModel(), dataUrl, prep.file, { text: prompt, event: "cropcheck" }).then(function (res) {
+          var text = (res && res.raw) || (res && res.text) || "";
+          var m = text.match(/\{[\s\S]*\}/);
+          if (m) {
+            try {
+              var j = JSON.parse(m[0]);
+              ccCrop = {
+                x: Math.max(0, Math.min(0.9, Number(j.x) || 0)),
+                y: Math.max(0, Math.min(0.9, Number(j.y) || 0)),
+                w: Math.max(0.1, Math.min(1, Number(j.w) || 1)),
+                h: Math.max(0.1, Math.min(1, Number(j.h) || 1))
+              };
+              if (ccPhoto) ccPhoto.crop = ccCrop;
+              ccDraw();
+              ccRenderSize();
+              ccLog("AI crop applied" + (j.reason ? ": " + j.reason : "") + ". Drag handles to override.");
+              return;
+            } catch (e) {}
+          }
+          ccCrop = { x: 0.08, y: 0.04, w: 0.84, h: 0.92 };
+          if (ccPhoto) ccPhoto.crop = ccCrop;
+          ccDraw();
+          ccRenderSize();
+          ccLog("AI reply unclear — applied centered crop. Drag to override.");
+        });
+      });
+    }).catch(function (err) {
+      ccLog("AI suggest failed: " + (err && err.message || err));
+    });
+  });
+  if (els.ccPrev) els.ccPrev.addEventListener("click", function () {
+    if (ccIndex > 0) { ccIndex--; ccShowCurrent(); }
+  });
+  if (els.ccNext) els.ccNext.addEventListener("click", function () {
+    if (ccIndex < ccQueue.length - 1) { ccIndex++; ccShowCurrent(); }
   });
   var ccCropDrag = null;
   function onCcCropDown(e) {
