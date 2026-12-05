@@ -97,6 +97,9 @@
       "analyze-occ-glasses", "analyze-occ-hat", "analyze-occ-hands", "analyze-confidence", "analyze-caption",
       "identity-line", "analyze-edit", "analyze-approve", "to-recog-from-analyze",
       "nav-test", "recog-preview", "recog-preview-empty", "recog-file-meta", "recog-pick-btn", "recog-file-input",
+      "nav-cropcheck", "cc-drop", "cc-file-input", "cc-pick-btn", "cc-intake-note", "cc-review",
+      "cc-review-stage", "cc-review-canvas", "cc-crop-box", "cc-size-frame", "cc-size-type", "cc-size-dims", "cc-size-bytes", "cc-size-status",
+      "cc-rotate-left", "cc-rotate-right", "cc-reset-crop", "cc-ai-suggest", "cc-download-orig", "cc-download-crop", "cc-log",
       "recog-existing", "recog-refresh", "recog-recommend", "recog-clear", "recog-official", "recog-hide-paid",
       "recog-hide-down", "recog-search", "recog-model-list", "recog-catalog-meta", "recog-default", "recog-default-id",
       "recog-run", "recog-reset-default", "recog-mode-single", "recog-mode-bench", "recog-single-run", "bench-source", "bench-synth-n", "bench-own-n", "bench-source-hint", "bench-concurrency", "bench-estimate", "bench-run", "bench-stop", "bench-progress", "bench-note", "bench-results", "bench-summary", "bench-leaderboard", "bench-set-default", "bench-export-json", "bench-export-csv", "bench-matrix-model", "bench-matrix", "bench-highlights", "rule-threshold", "rule-second", "rule-second-model", "rule-models", "recog-note", "recog-results", "recog-results-summary", "recog-results-grid",
@@ -500,11 +503,36 @@
     return n === "test" || n === 6 || n === "6";
   }
 
+  function isCropCheckStage(n) {
+    return n === "cropcheck";
+  }
+
   function pipelineEnable(i) {
     return i === 1 || (i === 2 && canEnterReview()) || (i === 3 && canEnterAnalyze()) || (i === 4 && (canEnterSelect() || approvedPhotos().length > MAX_REFS)) || (i === 5 && canEnterNormalize());
   }
 
   function setStage(n) {
+    if (isCropCheckStage(n)) {
+      state.stage = "cropcheck";
+      [1, 2, 3, 4, 5].forEach(function (i) {
+        var panel = document.getElementById("stage-" + i);
+        if (panel) panel.hidden = true;
+        var btn = document.getElementById("nav-" + i);
+        if (btn) {
+          btn.classList.remove("is-active");
+          btn.disabled = !pipelineEnable(i);
+        }
+      });
+      var testPanel = document.getElementById("stage-test");
+      if (testPanel) testPanel.hidden = true;
+      if (els.navTest) els.navTest.classList.remove("is-active");
+      var ccPanel = document.getElementById("stage-cropcheck");
+      if (ccPanel) ccPanel.hidden = false;
+      if (els.navCropcheck) els.navCropcheck.classList.add("is-active");
+      render();
+      persistState();
+      return;
+    }
     if (isTestStage(n)) {
       state.stage = "test";
       [1, 2, 3, 4, 5].forEach(function (i) {
@@ -545,6 +573,9 @@
     var testPanel = document.getElementById("stage-test");
     if (testPanel) testPanel.hidden = true;
     if (els.navTest) els.navTest.classList.remove("is-active");
+    var ccPanel = document.getElementById("stage-cropcheck");
+    if (ccPanel) ccPanel.hidden = true;
+    if (els.navCropcheck) els.navCropcheck.classList.remove("is-active");
     [1, 2, 3, 4, 5].forEach(function (i) {
       var panel = document.getElementById("stage-" + i);
       if (panel) panel.hidden = i !== n;
@@ -3309,7 +3340,7 @@
     var gotoBtn = e.target.closest("[data-goto]");
     if (gotoBtn) {
       var rawGoto = gotoBtn.getAttribute("data-goto");
-      setStage(rawGoto === "test" ? "test" : Number(rawGoto));
+      setStage(rawGoto === "test" ? "test" : rawGoto === "cropcheck" ? "cropcheck" : Number(rawGoto));
       return;
     }
     var remove = e.target.closest("[data-remove]");
@@ -3427,6 +3458,195 @@
     },
     loadVisionCatalog: loadVisionCatalog
   };
+
+  // Crop Check temporary first step
+  var ccPhoto = null;
+  var ccRotation = 0;
+  var ccCrop = { x: 0, y: 0, w: 1, h: 1 };
+
+  function ccLog(msg) {
+    if (els.ccLog) els.ccLog.textContent = msg;
+    lg("info", "cropcheck", msg);
+  }
+
+  function ccRenderSize() {
+    if (!ccPhoto || !els.ccSizeFrame) return;
+    var px = CRSUtil.cropPixelSize(ccPhoto.width || 0, ccPhoto.height || 0, ccRotation, ccCrop);
+    var bytes = ccPhoto.origSize || 0;
+    var frame = CRSUtil.sizeFrame({ width: px.width, height: px.height, bytes: bytes });
+    els.ccSizeFrame.className = "size-frame is-" + frame.tone;
+    if (els.ccSizeType) els.ccSizeType.textContent = "Type: " + (ccPhoto.typeLabel || "image");
+    if (els.ccSizeDims) els.ccSizeDims.textContent = "Crop: " + px.width + " × " + px.height + " px (" + (px.pixels / 1e6).toFixed(2) + " MP)";
+    if (els.ccSizeBytes) els.ccSizeBytes.textContent = "Original: " + CRSUtil.formatMb(bytes);
+    if (els.ccSizeStatus) els.ccSizeStatus.textContent = frame.reasons.join(" ");
+  }
+
+  function ccDraw() {
+    if (!ccPhoto || !els.ccReviewCanvas) {
+      ccLog("Cannot draw: missing photo or canvas");
+      return;
+    }
+    var img = new Image();
+    img.onload = function () {
+      var c = els.ccReviewCanvas;
+      var ctx = c.getContext("2d");
+      var maxW = 380, maxH = 480;
+      var scale = Math.min(maxW / img.width, maxH / img.height, 1);
+      c.width = Math.max(1, Math.round(img.width * scale));
+      c.height = Math.max(1, Math.round(img.height * scale));
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      if (els.ccReviewStage) {
+        els.ccReviewStage.style.position = "relative";
+        els.ccReviewStage.style.width = c.width + "px";
+        els.ccReviewStage.style.height = c.height + "px";
+      }
+      if (els.ccCropBox) {
+        placeBox(els.ccCropBox, ccCrop);
+        els.ccCropBox.style.display = "block";
+      }
+      ccLog("Canvas drawn " + c.width + "×" + c.height);
+    };
+    img.onerror = function () {
+      ccLog("Image failed to load into canvas");
+    };
+    img.src = URL.createObjectURL(ccPhoto.file);
+  }
+
+  function ccLoadFile(file) {
+    if (!file) return;
+    CRSUtil.readHeader(file).then(function (header) {
+      var sniff = CRSUtil.sniffImageType(file, header);
+      if (!sniff.accepted) {
+        if (els.ccIntakeNote) { els.ccIntakeNote.hidden = false; els.ccIntakeNote.textContent = "Unsupported type: " + (sniff.label || "unknown"); }
+        ccLog("Rejected: " + (sniff.label || "unsupported"));
+        return;
+      }
+      return CRSUtil.decodeToBitmap(file).then(function (bmp) {
+        ccPhoto = {
+          file: file,
+          origName: file.name,
+          origSize: file.size,
+          typeLabel: sniff.label || "image",
+          width: bmp.width,
+          height: bmp.height
+        };
+        ccRotation = 0;
+        ccCrop = { x: 0, y: 0, w: 1, h: 1 };
+        if (els.ccReview) els.ccReview.hidden = false;
+        if (els.ccIntakeNote) els.ccIntakeNote.hidden = true;
+        ccDraw();
+        ccRenderSize();
+        ccLog("Loaded " + file.name + " · " + bmp.width + "×" + bmp.height);
+      });
+    }).catch(function (err) {
+      ccLog("Load failed: " + (err && err.message || err));
+    });
+  }
+
+  if (els.ccPickBtn && els.ccFileInput) {
+    els.ccPickBtn.addEventListener("click", function () { els.ccFileInput.click(); });
+    els.ccFileInput.addEventListener("change", function () {
+      ccLoadFile(els.ccFileInput.files && els.ccFileInput.files[0]);
+      els.ccFileInput.value = "";
+    });
+  }
+  if (els.ccDrop) {
+    els.ccDrop.addEventListener("dragover", function (e) { e.preventDefault(); });
+    els.ccDrop.addEventListener("drop", function (e) {
+      e.preventDefault();
+      var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) ccLoadFile(f);
+    });
+  }
+  if (els.ccResetCrop) els.ccResetCrop.addEventListener("click", function () {
+    ccCrop = { x: 0, y: 0, w: 1, h: 1 };
+    ccDraw();
+    ccRenderSize();
+    ccLog("Crop reset to full frame.");
+  });
+  if (els.ccRotateLeft) els.ccRotateLeft.addEventListener("click", function () {
+    ccRotation = (ccRotation + 270) % 360;
+    ccDraw();
+    ccRenderSize();
+    ccLog("Rotated left.");
+  });
+  if (els.ccRotateRight) els.ccRotateRight.addEventListener("click", function () {
+    ccRotation = (ccRotation + 90) % 360;
+    ccDraw();
+    ccRenderSize();
+    ccLog("Rotated right.");
+  });
+  if (els.ccAiSuggest) els.ccAiSuggest.addEventListener("click", function () {
+    ccCrop = { x: 0.1, y: 0.05, w: 0.8, h: 0.9 };
+    ccDraw();
+    ccRenderSize();
+    ccLog("AI suggest applied (centered tight crop).");
+  });
+  var ccCropDrag = null;
+  function onCcCropDown(e) {
+    if (!ccPhoto || !els.ccCropBox) return;
+    e.preventDefault();
+    var handle = (e.target && e.target.getAttribute && e.target.getAttribute("data-handle")) || "move";
+    var rect = els.ccReviewStage.getBoundingClientRect();
+    ccCropDrag = {
+      handle: handle,
+      startX: e.clientX,
+      startY: e.clientY,
+      sw: rect.width,
+      sh: rect.height,
+      orig: { x: ccCrop.x, y: ccCrop.y, w: ccCrop.w, h: ccCrop.h }
+    };
+  }
+  function onCcCropMove(e) {
+    if (!ccCropDrag) return;
+    var dx = (e.clientX - ccCropDrag.startX) / Math.max(1, ccCropDrag.sw);
+    var dy = (e.clientY - ccCropDrag.startY) / Math.max(1, ccCropDrag.sh);
+    var c = { x: ccCropDrag.orig.x, y: ccCropDrag.orig.y, w: ccCropDrag.orig.w, h: ccCropDrag.orig.h };
+    var h = ccCropDrag.handle;
+    if (h === "move") { c.x += dx; c.y += dy; }
+    if (h.indexOf("w") >= 0) { c.x += dx; c.w -= dx; }
+    if (h.indexOf("e") >= 0) { c.w += dx; }
+    if (h.indexOf("n") >= 0) { c.y += dy; c.h -= dy; }
+    if (h.indexOf("s") >= 0) { c.h += dy; }
+    ccCrop = {
+      x: Math.max(0, Math.min(1 - 0.05, c.x)),
+      y: Math.max(0, Math.min(1 - 0.05, c.y)),
+      w: Math.max(0.05, Math.min(1 - c.x, c.w)),
+      h: Math.max(0.05, Math.min(1 - c.y, c.h))
+    };
+    if (els.ccCropBox) placeBox(els.ccCropBox, ccCrop);
+    ccRenderSize();
+  }
+  function onCcCropUp() { ccCropDrag = null; }
+
+  if (els.ccCropBox) {
+    els.ccCropBox.addEventListener("pointerdown", onCcCropDown);
+  }
+  document.addEventListener("pointermove", onCcCropMove);
+  document.addEventListener("pointerup", onCcCropUp);
+
+  if (els.ccDownloadOrig) els.ccDownloadOrig.addEventListener("click", function () {
+    if (!ccPhoto) return;
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(ccPhoto.file);
+    a.download = "original-" + (ccPhoto.origName || "photo.jpg");
+    a.click();
+    ccLog("Downloaded original.");
+  });
+  if (els.ccDownloadCrop) els.ccDownloadCrop.addEventListener("click", function () {
+    if (!ccPhoto) return;
+    CRSUtil.applyTransform(ccPhoto.file, { rotation: ccRotation, crop: ccCrop }).then(function (result) {
+      var blob = result && result.blob ? result.blob : result;
+      if (!blob) { ccLog("Crop export returned nothing"); return; }
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "cropped-" + (ccPhoto.origName || "photo.jpg");
+      a.click();
+      ccLog("Downloaded cropped " + (result.width || "") + "×" + (result.height || ""));
+    }).catch(function (err) {
+      ccLog("Crop export failed: " + (err && err.message || err));
+    });
+  });
 
   lg("info", "boot", "Character Reference Studio v" + VERSION + " ready. Analyze model: " + getAnalyzeModel() + ".");
   fillClassSelect(els.analyzeAngle, ANGLE_CLASSES);

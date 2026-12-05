@@ -59,6 +59,7 @@
       <li><button type="button" class="stage-btn" data-goto="5" id="nav-5" disabled><span class="num">5</span> Normalize</button></li>
     </ol>
     <div class="stages-extra">
+      <button type="button" class="stage-btn stage-btn-tool" data-goto="cropcheck" id="nav-cropcheck">Crop Check</button>
       <button type="button" class="stage-btn stage-btn-tool" data-goto="test" id="nav-test">Recognition test</button>
       <p class="stages-note">Review and analyze one photo at a time, or open Recognition test to compare vision models on a single image. Training is out of scope.</p>
     </div>
@@ -374,6 +375,64 @@
       <footer class="panel-foot">
         <button type="button" class="btn btn-ghost" data-goto="4">Back</button>
         <button type="button" class="btn btn-ghost" id="reset-btn">Reset prototype</button>
+      </footer>
+    </section>
+
+    <section id="stage-cropcheck" class="panel" data-stage="cropcheck" hidden>
+      <header class="panel-head">
+        <h2>Crop Check</h2>
+        <p>Temporary first step: upload one image, validate size, crop manually or with AI suggest, then download original and cropped. Logs everything. Existing pipeline unchanged.</p>
+      </header>
+
+      <div class="drop" id="cc-drop">
+        <input type="file" id="cc-file-input" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif" hidden>
+        <p class="drop-title">Add one photo</p>
+        <p class="drop-help">Drop or choose a single image to test upload and crop.</p>
+        <button type="button" class="btn btn-primary" id="cc-pick-btn">Choose file</button>
+      </div>
+      <p id="cc-intake-note" class="banner warn" hidden></p>
+
+      <div id="cc-review" hidden>
+        <div class="wizard-layout">
+          <div class="stage-frame">
+            <div class="review-stage" id="cc-review-stage">
+              <canvas id="cc-review-canvas"></canvas>
+              <div class="crop-box" id="cc-crop-box">
+                <span class="handle" data-handle="nw"></span>
+                <span class="handle" data-handle="n"></span>
+                <span class="handle" data-handle="ne"></span>
+                <span class="handle" data-handle="e"></span>
+                <span class="handle" data-handle="se"></span>
+                <span class="handle" data-handle="s"></span>
+                <span class="handle" data-handle="sw"></span>
+                <span class="handle" data-handle="w"></span>
+              </div>
+            </div>
+          </div>
+          <div class="review-side">
+            <div class="size-frame" id="cc-size-frame">
+              <p class="size-frame-type" id="cc-size-type"></p>
+              <p class="size-frame-dims" id="cc-size-dims"></p>
+              <p class="size-frame-bytes" id="cc-size-bytes"></p>
+              <p class="size-frame-status" id="cc-size-status"></p>
+            </div>
+            <div class="toolbar">
+              <button type="button" class="btn btn-ghost btn-sm" id="cc-rotate-left">Rotate left</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="cc-rotate-right">Rotate right</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="cc-reset-crop">Reset crop</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="cc-ai-suggest">AI suggest crop</button>
+            </div>
+            <div class="toolbar">
+              <button type="button" class="btn btn-primary btn-sm" id="cc-download-orig">Download original</button>
+              <button type="button" class="btn btn-primary btn-sm" id="cc-download-crop">Download cropped</button>
+            </div>
+            <p id="cc-log" class="hint"></p>
+          </div>
+        </div>
+      </div>
+
+      <footer class="panel-foot">
+        <button type="button" class="btn btn-ghost" data-goto="1">Back to Upload</button>
       </footer>
     </section>
 
