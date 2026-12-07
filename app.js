@@ -1,10 +1,10 @@
-/* Character Reference Studio v3.4.0
+/* Character Reference Studio v3.4.1
    Sequential review, per-image analysis, recognition test + benchmark, create-with-prompt, select-5, full-quality refs to Flux.
    Never logs secret keys. */
 (function () {
   "use strict";
 
-  var VERSION = "3.4.0";
+  var VERSION = "3.4.1";
   var MAX_REFS = 5;
   var GOAL = 5;
   var KLEIN_COST = 0.005;
@@ -120,7 +120,7 @@
       "nav-create", "create-max-refs", "create-pick-btn", "create-file-input", "create-upload-hint",
       "create-upload-grid", "create-norm-grid", "create-ref-count", "create-prompt", "create-model", "create-size",
       "create-consent-box", "create-consent", "create-consent-hint", "create-cost", "create-generate-btn",
-      "create-notice", "create-results-empty", "create-results",
+      "create-ready-hint", "create-notice", "create-results-empty", "create-results",
       "live-log", "save-status", "copy-log-btn", "download-log-btn"
     ];
     ids.forEach(function (id) {
@@ -601,6 +601,7 @@
         var createPanel = document.getElementById("stage-create");
         if (createPanel) createPanel.hidden = false;
         if (els.navCreate) els.navCreate.classList.add("is-active");
+        autoSelectCreateRefs();
         renderCreate();
       }
       render();
@@ -2865,6 +2866,21 @@
     return state.createSelected.map(function (key) { return map[key]; }).filter(function (it) { return it && it.file; }).slice(0, MAX_REFS);
   }
 
+  function autoSelectCreateRefs() {
+    var items = createSourceItems().filter(function (it) { return it.file; });
+    var valid = {};
+    items.forEach(function (it) { valid[it.key] = true; });
+    state.createSelected = (state.createSelected || []).filter(function (k) { return valid[k]; });
+    if (state.createSelected.length) return;
+    var norms = items.filter(function (it) { return it.group === "norm"; });
+    var uploads = items.filter(function (it) { return it.group === "upload"; });
+    var pick = (norms.length ? norms : uploads).slice(0, MAX_REFS);
+    state.createSelected = pick.map(function (it) { return it.key; });
+    if (pick.length) {
+      lg("info", "create", "Pre-selected " + pick.length + " reference(s) already in this session (" + (norms.length ? "normalized/generated shots" : "uploaded photos") + ").");
+    }
+  }
+
   function toggleCreateSelected(key, checked) {
     var has = state.createSelected.indexOf(key) >= 0;
     if (checked && !has) {
@@ -3039,6 +3055,14 @@
       els.createCost.textContent = (info.label || "Model") + ": about " + cost + " pollen per image" + (info.cost == null ? " (estimate; cost varies)" : "") + ". " + refs.length + " full-quality ref(s). Size " + (state.createSize || "768x1024") + ".";
     }
     if (els.createGenerateBtn) els.createGenerateBtn.disabled = !!readyMsg || !!state.createBusy;
+    if (els.createReadyHint) {
+      var hintText = "";
+      if (state.createBusy) hintText = "Generating…";
+      else if (readyMsg) hintText = readyMsg;
+      else hintText = "Ready to generate with " + refs.length + " reference(s).";
+      els.createReadyHint.textContent = hintText;
+      els.createReadyHint.classList.toggle("warn-text", !!readyMsg && !state.createBusy);
+    }
     renderCreateResults();
   }
 

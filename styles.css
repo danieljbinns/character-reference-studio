@@ -1181,3 +1181,8 @@ main { max-width: 1100px; margin: 0 auto; padding: 18px clamp(16px, 4vw, 40px) 4
   .create-options { grid-template-columns: 1fr; }
 }
 #create-consent-box { margin: 12px 0; }
+.create-form, .create-sources { min-width: 0; }
+.create-options .field { max-width: none; min-width: 0; }
+.create-options select { width: 100%; min-width: 0; max-width: 100%; }
+.create-ref-grid input[type="checkbox"] { width: 18px; height: 18px; }
+#create-ready-hint { margin: 10px 0 0; }
