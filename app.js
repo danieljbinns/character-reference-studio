@@ -1,10 +1,10 @@
-/* Character Reference Studio v3.3.0
-   Sequential review, per-image analysis, recognition test + benchmark, select-5, full-quality refs to Flux.
+/* Character Reference Studio v3.4.0
+   Sequential review, per-image analysis, recognition test + benchmark, create-with-prompt, select-5, full-quality refs to Flux.
    Never logs secret keys. */
 (function () {
   "use strict";
 
-  var VERSION = "3.3.0";
+  var VERSION = "3.4.0";
   var MAX_REFS = 5;
   var GOAL = 5;
   var KLEIN_COST = 0.005;
@@ -54,6 +54,14 @@
     "yoga-briefs-sports-bra": "The person is wearing a plain, opaque, full-coverage athletic sports bra and fitted yoga shorts or yoga briefs in a neutral color. Athletic / fitness-reference clothing only. No lingerie, no lace, no sheer fabric, no revealing cut."
   };
   var NUDE_GUARD_RE = /\b(nude|nudity|nudist|naked|topless|shirtless|bottomless|unclothed|undressed|nude-?edit)\b|see[\s-]?through|\bno\s+clothes\b|\bno\s+clothing\b|without\s+clothes|without\s+clothing|wearing\s+nothing|nothing\s+on\b|in\s+the\s+nude|birthday\s+suit/i;
+  var SEXUAL_GUARD_RE = /\b(sex|sexual|sexually|sexualized|sexualised|explicit|porn(?:ography|ographic)?|porno|nsfw|xxx|doggy[\s-]?style|doggystyle|aroused|arousal|lingerie|intercourse|orgasm|ejaculat\w*|blow[\s-]?job|hand[\s-]?job|fuck(?:ing|ed|s)?|masturbat\w*|erotic|lewd|slutty|anal\b|oral[\s-]?sex|cowgirl|missionary|horny|moan(?:ing|s)?|penetrat\w*|genitals?|vagina|penis|\bcock\b|pussy|whore|hentai|cumshot|creampie|pegging|bdsm|bondage|begging for it)\b/i;
+  var CREATE_MODELS = [
+    { id: "black-forest-labs/flux.2-klein-4b", label: "FLUX.2 Klein 4B", cost: 0.005 },
+    { id: "black-forest-labs/flux.1-schnell", label: "FLUX.1 Schnell", cost: 0.002 },
+    { id: "black-forest-labs/flux.1.1-pro", label: "FLUX.1.1 Pro", cost: 0.03 },
+    { id: "black-forest-labs/flux.1-kontext-pro", label: "FLUX.1 Kontext Pro", cost: 0.03 },
+    { id: "black-forest-labs/flux.2-flex", label: "FLUX.2 Flex", cost: 0.0375 }
+  ];
 
   var SHOTS = [
     { id: "front-close", label: "Front close-up", framing: "Head and shoulders, facing camera", group: "front" },
@@ -109,6 +117,10 @@
       "cost-estimate", "manual-box", "manual-prompt", "copy-prompt-btn", "manual-upload",
       "generate-btn", "run-all-btn", "gen-notice", "results-empty", "results",
       "log-list", "done-banner", "export-btn", "export-btn-always", "reset-btn", "global-reset",
+      "nav-create", "create-max-refs", "create-pick-btn", "create-file-input", "create-upload-hint",
+      "create-upload-grid", "create-norm-grid", "create-ref-count", "create-prompt", "create-model", "create-size",
+      "create-consent-box", "create-consent", "create-consent-hint", "create-cost", "create-generate-btn",
+      "create-notice", "create-results-empty", "create-results",
       "live-log", "save-status", "copy-log-btn", "download-log-btn"
     ];
     ids.forEach(function (id) {
@@ -156,7 +168,15 @@
       normBodyConsent: false,
       results: [],
       log: [],
-      liveLog: []
+      liveLog: [],
+      createPrompt: "",
+      createModel: GENERATE_MODEL,
+      createSize: "768x1024",
+      createConsent: false,
+      createSelected: [],
+      createUploads: [],
+      createResults: [],
+      createBusy: false
     };
   }
 
@@ -203,6 +223,23 @@
       normClothing: state.normClothing,
       normClothingOther: state.normClothingOther,
       normBodyConsent: !!state.normBodyConsent,
+      createPrompt: state.createPrompt || "",
+      createModel: state.createModel || GENERATE_MODEL,
+      createSize: state.createSize || "768x1024",
+      createConsent: !!state.createConsent,
+      createSelected: (state.createSelected || []).slice(),
+      createUploads: (state.createUploads || []).map(function (p) {
+        var copy = {};
+        Object.keys(p).forEach(function (k) { copy[k] = p[k]; });
+        return copy;
+      }),
+      createResults: (state.createResults || []).map(function (r) {
+        var copy = {};
+        Object.keys(r).forEach(function (k) {
+          if (k !== "dataUrl" && k !== "imageUrl") copy[k] = r[k];
+        });
+        return copy;
+      }),
       photos: state.photos.map(function (p) {
         var copy = {};
         Object.keys(p).forEach(function (k) {
@@ -231,6 +268,13 @@
     });
     state.results.forEach(function (r) {
       if (fileMap["result:" + r.id]) files["result:" + r.id] = fileMap["result:" + r.id];
+    });
+    (state.createUploads || []).forEach(function (p) {
+      if (fileMap["create:" + p.id]) files["create:" + p.id] = fileMap["create:" + p.id];
+      if (fileMap["createthumb:" + p.id]) files["createthumb:" + p.id] = fileMap["createthumb:" + p.id];
+    });
+    (state.createResults || []).forEach(function (r) {
+      if (fileMap["create-result:" + r.id]) files["create-result:" + r.id] = fileMap["create-result:" + r.id];
     });
     return files;
   }
@@ -511,13 +555,29 @@
     return n === "cropcheck";
   }
 
+  function isCreateStage(n) {
+    return n === "create";
+  }
+
+  function hideToolPanels() {
+    var testPanel = document.getElementById("stage-test");
+    if (testPanel) testPanel.hidden = true;
+    if (els.navTest) els.navTest.classList.remove("is-active");
+    var createPanel = document.getElementById("stage-create");
+    if (createPanel) createPanel.hidden = true;
+    if (els.navCreate) els.navCreate.classList.remove("is-active");
+    var ccPanel = document.getElementById("stage-cropcheck");
+    if (ccPanel) ccPanel.hidden = true;
+    if (els.navCropcheck) els.navCropcheck.classList.remove("is-active");
+  }
+
   function pipelineEnable(i) {
     return i === 1 || (i === 2 && canEnterReview()) || (i === 3 && canEnterAnalyze()) || (i === 4 && (canEnterSelect() || approvedPhotos().length > MAX_REFS)) || (i === 5 && canEnterNormalize());
   }
 
   function setStage(n) {
-    if (isCropCheckStage(n)) {
-      state.stage = "cropcheck";
+    if (isCropCheckStage(n) || isTestStage(n) || isCreateStage(n)) {
+      state.stage = isCropCheckStage(n) ? "cropcheck" : (isCreateStage(n) ? "create" : "test");
       [1, 2, 3, 4, 5].forEach(function (i) {
         var panel = document.getElementById("stage-" + i);
         if (panel) panel.hidden = true;
@@ -527,31 +587,22 @@
           btn.disabled = !pipelineEnable(i);
         }
       });
-      var testPanel = document.getElementById("stage-test");
-      if (testPanel) testPanel.hidden = true;
-      if (els.navTest) els.navTest.classList.remove("is-active");
-      var ccPanel = document.getElementById("stage-cropcheck");
-      if (ccPanel) ccPanel.hidden = false;
-      if (els.navCropcheck) els.navCropcheck.classList.add("is-active");
-      render();
-      persistState();
-      return;
-    }
-    if (isTestStage(n)) {
-      state.stage = "test";
-      [1, 2, 3, 4, 5].forEach(function (i) {
-        var panel = document.getElementById("stage-" + i);
-        if (panel) panel.hidden = true;
-        var btn = document.getElementById("nav-" + i);
-        if (btn) {
-          btn.classList.remove("is-active");
-          btn.disabled = !pipelineEnable(i);
-        }
-      });
-      var testPanel = document.getElementById("stage-test");
-      if (testPanel) testPanel.hidden = false;
-      if (els.navTest) els.navTest.classList.add("is-active");
-      openRecognitionTest();
+      hideToolPanels();
+      if (state.stage === "cropcheck") {
+        var ccPanel = document.getElementById("stage-cropcheck");
+        if (ccPanel) ccPanel.hidden = false;
+        if (els.navCropcheck) els.navCropcheck.classList.add("is-active");
+      } else if (state.stage === "test") {
+        var testPanel = document.getElementById("stage-test");
+        if (testPanel) testPanel.hidden = false;
+        if (els.navTest) els.navTest.classList.add("is-active");
+        openRecognitionTest();
+      } else {
+        var createPanel = document.getElementById("stage-create");
+        if (createPanel) createPanel.hidden = false;
+        if (els.navCreate) els.navCreate.classList.add("is-active");
+        renderCreate();
+      }
       render();
       persistState();
       return;
@@ -574,12 +625,7 @@
       state.selectedIds = approvedPhotos().map(function (p) { return p.id; });
     }
     state.stage = n;
-    var testPanel = document.getElementById("stage-test");
-    if (testPanel) testPanel.hidden = true;
-    if (els.navTest) els.navTest.classList.remove("is-active");
-    var ccPanel = document.getElementById("stage-cropcheck");
-    if (ccPanel) ccPanel.hidden = true;
-    if (els.navCropcheck) els.navCropcheck.classList.remove("is-active");
+    hideToolPanels();
     [1, 2, 3, 4, 5].forEach(function (i) {
       var panel = document.getElementById("stage-" + i);
       if (panel) panel.hidden = i !== n;
@@ -2550,12 +2596,23 @@
     return String(state.normClothingOther || "").replace(/\s+/g, " ").trim();
   }
 
-  function clothingGuardMessage(text) {
+  function promptGuardMessage(text, kind) {
     var t = String(text || "");
     if (NUDE_GUARD_RE.test(t)) {
-      return "Nude edits of real people aren’t supported. Describe opaque, everyday or athletic clothing instead.";
+      return kind === "clothing"
+        ? "Nude edits of real people aren’t supported. Describe opaque, everyday or athletic clothing instead."
+        : "Nude or sexual edits of real people aren’t supported.";
+    }
+    if (SEXUAL_GUARD_RE.test(t)) {
+      return kind === "clothing"
+        ? "Sexual descriptions aren’t supported. Describe opaque, everyday or athletic clothing instead."
+        : "Nude or sexual edits of real people aren’t supported.";
     }
     return "";
+  }
+
+  function clothingGuardMessage(text) {
+    return promptGuardMessage(text, "clothing");
   }
 
   function clothingReadyMessage() {
@@ -2670,6 +2727,430 @@
     return bits.join(", ");
   }
 
+  function requestImageEdit(form, opts) {
+    var label = opts.label || "image";
+    var model = opts.model || GENERATE_MODEL;
+    var seed = opts.seed;
+    var cost = opts.cost != null ? opts.cost : KLEIN_COST;
+    var refBytes = opts.refBytes || 0;
+    var refsMeta = opts.refsMeta || [];
+    var logEvent = opts.logEvent || "generate";
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, 180000);
+    var t0 = Date.now();
+    return fetch(GEN_URL + EDIT_PATH, {
+      method: "POST",
+      headers: { Authorization: "Bearer " + currentKey() },
+      body: form,
+      signal: ctrl.signal
+    }).then(function (res) {
+      return res.text().then(function (text) {
+        var json = null;
+        try { json = JSON.parse(text); } catch (e) { json = null; }
+        var ms = Date.now() - t0;
+        var excerpt = (text || "").slice(0, 180);
+        var filterHit = !res.ok && (res.status === 422 || /content safety|content_policy|not allowed by our content safety|content filter/i.test(excerpt));
+        lg(res.ok ? "info" : "error", logEvent,
+          label + " HTTP " + res.status + " in " + ms + " ms, est. " + cost + " pollen. " +
+          (res.ok ? "Image received." : (filterHit ? "Content filter blocked the request. The prompt was not retried or reworded. " : "") + "Excerpt: " + excerpt),
+          { status: res.status, ms: ms, cost: cost, seed: seed, refBytes: refBytes, refs: refsMeta, contentFilter: !!filterHit, model: model });
+        if (!res.ok) {
+          var fail = new Error(parseGenerateError(res.status, text, json));
+          fail.ms = ms;
+          throw fail;
+        }
+        var img = extractImageFromEdit(json);
+        if (!img) {
+          var missing = new Error("The model returned no image.");
+          missing.ms = ms;
+          throw missing;
+        }
+        return { img: img, seed: seed, ms: ms, model: model };
+      });
+    }).then(function (out) {
+      clearTimeout(timer);
+      return out;
+    }, function (err) {
+      clearTimeout(timer);
+      if (err && err.ms == null) err.ms = Date.now() - t0;
+      throw err;
+    });
+  }
+
+  function createModelInfo(id) {
+    var mid = id || state.createModel || GENERATE_MODEL;
+    for (var i = 0; i < CREATE_MODELS.length; i++) if (CREATE_MODELS[i].id === mid) return CREATE_MODELS[i];
+    return CREATE_MODELS[0];
+  }
+
+  function createCostFor(id) {
+    var info = createModelInfo(id);
+    return info.cost != null ? info.cost : KLEIN_COST;
+  }
+
+  function createKey(kind, id) {
+    return kind + ":" + id;
+  }
+
+  function parseCreateKey(key) {
+    var s = String(key || "");
+    var i = s.indexOf(":");
+    if (i < 0) return null;
+    return { kind: s.slice(0, i), id: s.slice(i + 1) };
+  }
+
+  function createUploadById(id) {
+    for (var i = 0; i < state.createUploads.length; i++) if (state.createUploads[i].id === id) return state.createUploads[i];
+    return null;
+  }
+
+  function createResultById(id) {
+    for (var i = 0; i < state.createResults.length; i++) if (state.createResults[i].id === id) return state.createResults[i];
+    return null;
+  }
+
+  function createSourceItems() {
+    var items = [];
+    includedPhotos().forEach(function (p) {
+      items.push({
+        key: createKey("photo", p.id),
+        kind: "photo",
+        id: p.id,
+        name: p.name || p.origName || "Photo",
+        group: "upload",
+        thumb: thumbUrl(p),
+        file: sendFile(p) || originalFile(p)
+      });
+    });
+    state.createUploads.forEach(function (p) {
+      if (!objectUrls["createthumb:" + p.id] && fileMap["createthumb:" + p.id]) rememberUrl("createthumb:" + p.id, fileMap["createthumb:" + p.id]);
+      items.push({
+        key: createKey("upload", p.id),
+        kind: "upload",
+        id: p.id,
+        name: p.name || p.origName || "Upload",
+        group: "upload",
+        thumb: objectUrls["createthumb:" + p.id] || "",
+        file: fileMap["create:" + p.id] || null
+      });
+    });
+    function pushResultItem(r, kind, fileKey, groupLabel) {
+      var has = fileMap[fileKey] || r.dataUrl || r.imageUrl;
+      if (!has || r.busy || r.error) return;
+      var src = "";
+      if (kind === "norm") src = resultSrc(r);
+      else {
+        if (fileMap[fileKey] && !objectUrls[fileKey]) rememberUrl(fileKey, fileMap[fileKey]);
+        src = objectUrls[fileKey] || r.dataUrl || r.imageUrl || "";
+      }
+      var shot = shotById(r.shotId);
+      items.push({
+        key: createKey(kind, r.id),
+        kind: kind,
+        id: r.id,
+        name: r.label || (shot && shot.label) || groupLabel,
+        group: "norm",
+        thumb: src,
+        file: fileMap[fileKey] || (r.dataUrl ? dataUrlToBlob(r.dataUrl) : null)
+      });
+    }
+    state.results.forEach(function (r) { pushResultItem(r, "norm", "result:" + r.id, "Normalized"); });
+    state.createResults.forEach(function (r) { pushResultItem(r, "created", "create-result:" + r.id, "Created"); });
+    return items;
+  }
+
+  function selectedCreateRefs() {
+    var map = {};
+    createSourceItems().forEach(function (it) { map[it.key] = it; });
+    return state.createSelected.map(function (key) { return map[key]; }).filter(function (it) { return it && it.file; }).slice(0, MAX_REFS);
+  }
+
+  function toggleCreateSelected(key, checked) {
+    var has = state.createSelected.indexOf(key) >= 0;
+    if (checked && !has) {
+      if (state.createSelected.length >= MAX_REFS) {
+        showToast("You can attach up to " + MAX_REFS + " reference photos.");
+        return false;
+      }
+      state.createSelected.push(key);
+    } else if (!checked && has) {
+      state.createSelected = state.createSelected.filter(function (k) { return k !== key; });
+    }
+    if (state.createSelected.length === 0) state.createConsent = false;
+    renderCreate();
+    persistState();
+    return true;
+  }
+
+  function addCreateFiles(fileList) {
+    var list = Array.prototype.slice.call(fileList || []);
+    if (!list.length) return Promise.resolve([]);
+    var jobs = list.map(function (raw) {
+      return CRSUtil.cloneFile(raw).then(function (cloned) {
+        return CRSUtil.readHeader(cloned, 24).then(function (header) {
+          var sniff = CRSUtil.sniffImageType(cloned, header);
+          if (!sniff.accepted) {
+            lg("error", "create", (raw.name || "file") + " was skipped: unsupported type.");
+            return { error: "unsupported", name: raw.name };
+          }
+          var ready = Promise.resolve(cloned);
+          if (sniff.heic) {
+            ready = CRSUtil.decodeHeic(cloned).then(function (jpg) { return CRSUtil.cloneFile(jpg); });
+          }
+          return ready.then(function (file) {
+            if (sniff.mime && file.type !== sniff.mime && !sniff.heic) {
+              return CRSUtil.cloneFile(file, file.name, sniff.mime);
+            }
+            return file;
+          }).then(function (file) {
+            return CRSUtil.nativeDimensions(file).then(function (dims) {
+              return CRSUtil.makeThumb(file, { maxDim: 512 }).then(function (thumb) {
+                var item = {
+                  id: nextId("cupload"),
+                  name: (file.name || raw.name || "photo").replace(/\.[^.]+$/, ""),
+                  origName: file.name || raw.name || "photo",
+                  origType: file.type || sniff.mime || "application/octet-stream",
+                  origSize: file.size,
+                  width: dims.width,
+                  height: dims.height
+                };
+                fileMap["create:" + item.id] = file;
+                fileMap["createthumb:" + item.id] = thumb.blob;
+                rememberUrl("createthumb:" + item.id, thumb.blob);
+                lg("info", "create", "Uploaded " + item.origName + " as a create-panel reference (" + dims.width + "x" + dims.height + ", " + CRSUtil.formatMb(file.size) + ").");
+                return item;
+              });
+            });
+          });
+        });
+      }).catch(function (err) {
+        lg("error", "create", (raw.name || "file") + " could not be added: " + ((err && err.message) || err));
+        return { error: "clone", name: raw.name };
+      });
+    });
+    return Promise.all(jobs).then(function (rows) {
+      var added = [];
+      rows.forEach(function (row) {
+        if (!row || row.error) return;
+        state.createUploads.push(row);
+        var key = createKey("upload", row.id);
+        if (state.createSelected.length < MAX_REFS && state.createSelected.indexOf(key) < 0) state.createSelected.push(key);
+        added.push(row);
+      });
+      var skipped = rows.filter(function (r) { return r && r.error; }).length;
+      if (els.createUploadHint) {
+        els.createUploadHint.textContent = added.length
+          ? ("Added " + added.length + " photo(s) as references." + (skipped ? " " + skipped + " skipped." : ""))
+          : (skipped ? skipped + " file(s) could not be added." : "");
+      }
+      renderCreate();
+      persistState();
+      return added;
+    });
+  }
+
+  function createPromptText() {
+    return String(state.createPrompt || "").replace(/\s+/g, " ").trim();
+  }
+
+  function createReadyMessage() {
+    var prompt = createPromptText();
+    if (!prompt) return "Write a prompt first.";
+    var blocked = promptGuardMessage(prompt, "create");
+    if (blocked) return blocked;
+    var refs = selectedCreateRefs();
+    if (!refs.length) return "Upload a photo or pick a normalized reference first.";
+    if (state.createSelected.length > MAX_REFS) return "Select at most " + MAX_REFS + " reference photos.";
+    if (!state.createConsent) return "Check the consent box to generate with a reference photo. Generate stays off until you do.";
+    return "";
+  }
+
+  function renderCreateSources() {
+    var items = createSourceItems();
+    var uploads = items.filter(function (it) { return it.group === "upload"; });
+    var norms = items.filter(function (it) { return it.group === "norm"; });
+    function card(it) {
+      var on = state.createSelected.indexOf(it.key) >= 0;
+      var img = it.thumb
+        ? "<img src=\"" + escapeHtml(it.thumb) + "\" alt=\"\">"
+        : "<div class=\"empty-thumb\">No preview</div>";
+      return "<li><label class=\"" + (on ? "is-on" : "") + "\">" +
+        "<input type=\"checkbox\" data-create-ref=\"" + escapeHtml(it.key) + "\"" + (on ? " checked" : "") + ">" +
+        img + "<span>" + escapeHtml(it.name) + "</span></label></li>";
+    }
+    if (els.createUploadGrid) {
+      els.createUploadGrid.innerHTML = uploads.length ? uploads.map(card).join("") : "<li class=\"muted\">No uploaded photos in this session yet.</li>";
+    }
+    if (els.createNormGrid) {
+      els.createNormGrid.innerHTML = norms.length ? norms.map(card).join("") : "<li class=\"muted\">No normalized or generated shots yet. Finish Normalize, or generate here and use the result as a reference.</li>";
+    }
+    if (els.createRefCount) {
+      var n = state.createSelected.length;
+      els.createRefCount.textContent = n
+        ? (n + " of " + MAX_REFS + " reference(s) selected.")
+        : "No references selected.";
+    }
+    if (els.createMaxRefs) els.createMaxRefs.textContent = String(MAX_REFS);
+  }
+
+  function renderCreateResults() {
+    if (!els.createResults) return;
+    if (els.createResultsEmpty) els.createResultsEmpty.hidden = state.createResults.length > 0;
+    els.createResults.innerHTML = state.createResults.map(function (r) {
+      var src = "";
+      if (fileMap["create-result:" + r.id] && !objectUrls["create-result:" + r.id]) rememberUrl("create-result:" + r.id, fileMap["create-result:" + r.id]);
+      src = objectUrls["create-result:" + r.id] || r.dataUrl || r.imageUrl || "";
+      return "<li class=\"result-card" + (r.busy ? " is-busy" : "") + "\" data-create-result=\"" + escapeHtml(r.id) + "\">" +
+        (src ? "<img src=\"" + escapeHtml(src) + "\" alt=\"Generated image\">" : "<div class=\"thumb\"><span class=\"muted\">" + (r.busy ? "Generating…" : (r.error || "No image")) + "</span></div>") +
+        "<div class=\"result-meta\"><p><strong>Created</strong>" + (r.model ? " · " + escapeHtml(r.model.split("/").pop()) : "") + (r.size ? " · " + escapeHtml(r.size) : "") + (r.seed ? " · seed " + r.seed : "") + "</p>" +
+        (r.prompt ? "<p class=\"muted small\">" + escapeHtml(r.prompt) + "</p>" : "") +
+        (r.error ? "<p class=\"warn-text\">" + escapeHtml(r.error) + "</p>" : "") +
+        "<div class=\"result-actions\">" +
+        (src ? "<button type=\"button\" class=\"btn btn-secondary btn-sm\" data-create-download=\"" + escapeHtml(r.id) + "\">Download</button>" : "") +
+        (src ? "<button type=\"button\" class=\"btn btn-primary btn-sm\" data-create-use-ref=\"" + escapeHtml(r.id) + "\">Use as reference</button>" : "") +
+        "</div></div></li>";
+    }).join("");
+  }
+
+  function renderCreate() {
+    if (els.createPrompt && document.activeElement !== els.createPrompt) {
+      els.createPrompt.value = state.createPrompt || "";
+    }
+    if (els.createModel) els.createModel.value = state.createModel || GENERATE_MODEL;
+    if (els.createSize) els.createSize.value = state.createSize || "768x1024";
+    if (els.createConsent) els.createConsent.checked = !!state.createConsent;
+    renderCreateSources();
+    var refs = selectedCreateRefs();
+    if (els.createConsentBox) els.createConsentBox.hidden = refs.length === 0;
+    var readyMsg = createReadyMessage();
+    if (els.createConsentHint) {
+      var hint = "";
+      if (refs.length === 0) hint = "";
+      else if (!state.createConsent) hint = "Check the consent box to generate with a reference photo. Generate stays off until you do.";
+      else hint = "Consent recorded. Generate can use these reference photos.";
+      var blocked = promptGuardMessage(createPromptText(), "create");
+      if (blocked) hint = blocked;
+      els.createConsentHint.textContent = hint;
+      els.createConsentHint.classList.toggle("warn-text", !!blocked || (refs.length > 0 && !state.createConsent));
+    }
+    var info = createModelInfo();
+    if (els.createCost) {
+      var cost = createCostFor();
+      els.createCost.textContent = (info.label || "Model") + ": about " + cost + " pollen per image" + (info.cost == null ? " (estimate; cost varies)" : "") + ". " + refs.length + " full-quality ref(s). Size " + (state.createSize || "768x1024") + ".";
+    }
+    if (els.createGenerateBtn) els.createGenerateBtn.disabled = !!readyMsg || !!state.createBusy;
+    renderCreateResults();
+  }
+
+  function useCreateAsReference(id) {
+    var r = createResultById(id);
+    if (!r) return;
+    var blob = fileMap["create-result:" + r.id] || (r.dataUrl ? dataUrlToBlob(r.dataUrl) : null);
+    if (!blob) { showToast("That result has no image to use as a reference."); return; }
+    var file = new File([blob], "created-" + id + (blob.type === "image/jpeg" ? ".jpg" : ".png"), { type: blob.type || "image/png" });
+    return addCreateFiles([file]).then(function (added) {
+      if (added && added.length) showToast("Added to references.");
+    });
+  }
+
+  function downloadCreateResult(id) {
+    var r = createResultById(id);
+    if (!r) return;
+    var blob = fileMap["create-result:" + r.id] || (r.dataUrl ? dataUrlToBlob(r.dataUrl) : null);
+    if (!blob) { showToast("Nothing to download yet."); return; }
+    var ext = blob.type === "image/jpeg" ? "jpg" : "png";
+    downloadBlob(blob, "crs-create-" + (r.seed || id) + "." + ext);
+  }
+
+  function runCreateGenerate() {
+    var ready = createReadyMessage();
+    if (ready) {
+      setNotice(els.createNotice, ready, true);
+      showToast(ready);
+      lg("info", "create", "Generate blocked: " + ready);
+      renderCreate();
+      return Promise.resolve(null);
+    }
+    if (!requireKey()) return Promise.resolve(null);
+    var refs = selectedCreateRefs();
+    var files = refs.map(function (it) { return it.file; }).filter(Boolean);
+    if (!files.length) {
+      showToast("No original reference files are available to send.");
+      return Promise.resolve(null);
+    }
+    var model = state.createModel || GENERATE_MODEL;
+    var size = state.createSize || "768x1024";
+    var prompt = createPromptText();
+    var seed = randomSeed();
+    var cost = createCostFor(model);
+    var item = {
+      id: nextId("created"),
+      prompt: prompt,
+      model: model,
+      size: size,
+      seed: seed,
+      dataUrl: "",
+      imageUrl: "",
+      error: "",
+      busy: true,
+      createdAt: new Date()
+    };
+    state.createResults.unshift(item);
+    state.createBusy = true;
+    renderCreate();
+    setNotice(els.createNotice, "Generating with " + model + " · about " + cost + " pollen…", false);
+
+    var form = new FormData();
+    form.append("model", model);
+    form.append("prompt", prompt);
+    form.append("size", size);
+    form.append("seed", String(seed));
+    form.append("response_format", "b64_json");
+    var refBytes = 0;
+    var refsMeta = [];
+    files.slice(0, MAX_REFS).forEach(function (file, i) {
+      var name = file.name || ("ref-" + (i + 1) + "." + ((file.type || "").split("/")[1] || "img"));
+      form.append("image", file, name);
+      refBytes += file.size || 0;
+      refsMeta.push({ name: name, type: file.type || "", size: file.size || 0 });
+      lg("info", "create", "Sending ref " + (i + 1) + " to " + model + ": name=" + name + " MIME=" + (file.type || "unknown") + " bytes=" + (file.size || 0) + " (full-quality send, not a preview).");
+    });
+    lg("info", "create", "Starting prompt generate with " + model + ", " + Math.min(files.length, MAX_REFS) + " ref(s), " + refBytes + " bytes total. Estimated cost " + cost + " pollen.");
+
+    return requestImageEdit(form, {
+      label: "Create with prompt",
+      model: model,
+      seed: seed,
+      cost: cost,
+      refBytes: refBytes,
+      refsMeta: refsMeta,
+      logEvent: "create"
+    }).then(function (out) {
+      item.dataUrl = out.img.dataUrl;
+      item.imageUrl = out.img.url;
+      item.busy = false;
+      item.error = "";
+      if (out.img.dataUrl) fileMap["create-result:" + item.id] = dataUrlToBlob(out.img.dataUrl);
+      addLog("Created", "Prompt image via Pollinations " + model + " (seed " + seed + ").");
+      setNotice(els.createNotice, "Generated. Download it, or use it as a reference. About " + cost + " pollen used for this run.", false);
+      return item;
+    }).catch(function (err) {
+      item.busy = false;
+      item.error = (err && err.name === "AbortError") ? "Timed out." : ((err && err.message) || "Generation failed.");
+      addLog("Create failed", item.error);
+      lg("error", "create", "Prompt generate failed after " + ((err && err.ms) || "?") + " ms: " + item.error);
+      setNotice(els.createNotice, item.error, true);
+      showToast(item.error);
+      return item;
+    }).then(function (r) {
+      state.createBusy = false;
+      renderCreate();
+      persistState();
+      return r;
+    });
+  }
+
+
   function generateOne(shotId, existing) {
     var shot = shotById(shotId) || SHOTS[0];
     var provider = providerById("pollinations");
@@ -2706,15 +3187,17 @@
 
     var form = new FormData();
     var model = (els["gen-model"] && els["gen-model"].value) || state.genModel || GENERATE_MODEL;
-    form.append("model", model);
     var size = (els["gen-size"] && els["gen-size"].value) || state.genSize || "768x1024";
-    form.append("size", size);
-    var seedInput = els["gen-seed"] && els["gen-seed"].value;
-    if (seedInput) form.append("seed", seedInput);
+    var seedInput = els["gen-seed"] && String(els["gen-seed"].value || "").trim();
+    if (seedInput && !isNaN(Number(seedInput))) seed = Number(seedInput);
+    var modelInfo = createModelInfo(model);
+    var cost = modelInfo && modelInfo.cost != null ? modelInfo.cost : KLEIN_COST;
+    form.append("model", model);
     form.append("prompt", buildGeneratePrompt(shot, state.identity, state.classWord));
-    form.append("size", "768x1024");
+    form.append("size", size);
     form.append("seed", String(seed));
     form.append("response_format", "b64_json");
+    result.seed = seed;
     var refBytes = 0;
     lastGenerateRefs = [];
     files.slice(0, MAX_REFS).forEach(function (file, i) {
@@ -2724,51 +3207,36 @@
       lastGenerateRefs.push({ name: name, type: file.type || "", size: file.size || 0 });
       lg("info", "generate", "Sending ref " + (i + 1) + " to Flux: name=" + name + " MIME=" + (file.type || "unknown") + " bytes=" + (file.size || 0) + " (full-quality send, not a preview).");
     });
-    lg("info", "generate", "Starting " + shot.label + " with " + GENERATE_MODEL + ", " + Math.min(files.length, MAX_REFS) + " ref(s), " + refBytes + " bytes total. Estimated cost " + KLEIN_COST + " pollen.");
+    lg("info", "generate", "Starting " + shot.label + " with " + model + ", size " + size + ", " + Math.min(files.length, MAX_REFS) + " ref(s), " + refBytes + " bytes total. Estimated cost " + cost + " pollen.");
 
-    var ctrl = new AbortController();
-    var timer = setTimeout(function () { ctrl.abort(); }, 180000);
-    var t0 = Date.now();
-    return fetch(GEN_URL + EDIT_PATH, {
-      method: "POST",
-      headers: { Authorization: "Bearer " + currentKey() },
-      body: form,
-      signal: ctrl.signal
-    }).then(function (res) {
-      return res.text().then(function (text) {
-        var json = null;
-        try { json = JSON.parse(text); } catch (e) { json = null; }
-        var ms = Date.now() - t0;
-        var excerpt = (text || "").slice(0, 180);
-        var filterHit = !res.ok && (res.status === 422 || /content safety|content_policy|not allowed by our content safety|content filter/i.test(excerpt));
-        lg(res.ok ? "info" : "error", "generate",
-          shot.label + " HTTP " + res.status + " in " + ms + " ms, est. " + KLEIN_COST + " pollen. " +
-          (res.ok ? "Image received." : (filterHit ? "Content filter blocked the request. The prompt was not retried or reworded. " : "") + "Excerpt: " + excerpt),
-          { status: res.status, ms: ms, cost: KLEIN_COST, seed: seed, refBytes: refBytes, refs: lastGenerateRefs, contentFilter: !!filterHit });
-        if (!res.ok) throw new Error(parseGenerateError(res.status, text, json));
-        var img = extractImageFromEdit(json);
-        if (!img) throw new Error("The model returned no image.");
-        result.dataUrl = img.dataUrl;
-        result.imageUrl = img.url;
-        result.busy = false;
-        result.error = "";
-        if (img.dataUrl) {
-          fileMap["result:" + result.id] = dataUrlToBlob(img.dataUrl);
-        }
-        addLog("Generated", shot.label + " via Pollinations " + GENERATE_MODEL + " (seed " + seed + ").");
-        setNotice(els.genNotice, "Generated " + shot.label + ". Rate it, then accept or reject. About " + KLEIN_COST + " pollen used for this run.", false);
-        return result;
-      });
+    return requestImageEdit(form, {
+      label: shot.label,
+      model: model,
+      seed: seed,
+      cost: cost,
+      refBytes: refBytes,
+      refsMeta: lastGenerateRefs,
+      logEvent: "generate"
+    }).then(function (out) {
+      result.dataUrl = out.img.dataUrl;
+      result.imageUrl = out.img.url;
+      result.busy = false;
+      result.error = "";
+      if (out.img.dataUrl) {
+        fileMap["result:" + result.id] = dataUrlToBlob(out.img.dataUrl);
+      }
+      addLog("Generated", shot.label + " via Pollinations " + model + " (seed " + seed + ").");
+      setNotice(els.genNotice, "Generated " + shot.label + ". Rate it, then accept or reject. About " + cost + " pollen used for this run.", false);
+      return result;
     }).catch(function (err) {
       result.busy = false;
       result.error = (err && err.name === "AbortError") ? "Timed out." : ((err && err.message) || "Generation failed.");
       addLog("Generate failed", shot.label + " — " + result.error);
-      lg("error", "generate", shot.label + " failed after " + (Date.now() - t0) + " ms: " + result.error);
+      lg("error", "generate", shot.label + " failed after " + ((err && err.ms) != null ? err.ms : "?") + " ms: " + result.error);
       setNotice(els.genNotice, result.error, true);
       showToast(result.error);
       return result;
     }).then(function (r) {
-      clearTimeout(timer);
       render();
       persistState();
       return r;
@@ -3003,6 +3471,7 @@
     }
     if (state.stage === 4) renderSelect();
     if (state.stage === "test") fillRecogExisting();
+    renderCreate();
   }
 
   function resetAll() {
@@ -3013,6 +3482,8 @@
     lastGenerateRefs = [];
     if (window.CRSUtil) CRSUtil.clearBundle();
     if (els.consent) els.consent.checked = false;
+    if (els.createConsent) els.createConsent.checked = false;
+    if (els.createPrompt) els.createPrompt.value = "";
     setStage(1);
     showToast("Prototype reset.");
   }
@@ -3143,10 +3614,23 @@
           if (r.createdAt) r.createdAt = new Date(r.createdAt);
           return r;
         });
+        state.createPrompt = meta.createPrompt || "";
+        state.createModel = meta.createModel || GENERATE_MODEL;
+        state.createSize = meta.createSize || "768x1024";
+        state.createConsent = !!meta.createConsent;
+        state.createSelected = meta.createSelected || [];
+        state.createUploads = meta.createUploads || [];
+        state.createResults = (meta.createResults || []).map(function (r) {
+          if (r.createdAt) r.createdAt = new Date(r.createdAt);
+          return r;
+        });
         state.log = meta.log || [];
         Object.keys(files).forEach(function (k) { fileMap[k] = files[k]; });
         state.photos.forEach(function (p) {
           if (fileMap["thumb:" + p.id]) rememberUrl("thumb:" + p.id, fileMap["thumb:" + p.id]);
+        });
+        state.createUploads.forEach(function (p) {
+          if (fileMap["createthumb:" + p.id]) rememberUrl("createthumb:" + p.id, fileMap["createthumb:" + p.id]);
         });
         if (els.consent) els.consent.checked = state.consent;
         lg("info", "restore", "Restored " + state.photos.length + " photo(s) from IndexedDB (original Blobs, not data URLs).");
@@ -3468,7 +3952,7 @@
     var gotoBtn = e.target.closest("[data-goto]");
     if (gotoBtn) {
       var rawGoto = gotoBtn.getAttribute("data-goto");
-      setStage(rawGoto === "test" ? "test" : rawGoto === "cropcheck" ? "cropcheck" : Number(rawGoto));
+      setStage((rawGoto === "test" || rawGoto === "create" || rawGoto === "cropcheck") ? rawGoto : Number(rawGoto));
       return;
     }
     var remove = e.target.closest("[data-remove]");
@@ -3479,6 +3963,10 @@
     if (reject) { setResultStatus(reject.getAttribute("data-reject"), "rejected"); return; }
     var regen = e.target.closest("[data-regen]");
     if (regen) { regenerate(regen.getAttribute("data-regen")); return; }
+    var createDl = e.target.closest("[data-create-download]");
+    if (createDl) { downloadCreateResult(createDl.getAttribute("data-create-download")); return; }
+    var createUse = e.target.closest("[data-create-use-ref]");
+    if (createUse) { useCreateAsReference(createUse.getAttribute("data-create-use-ref")); return; }
     var rate = e.target.closest("[data-rate]");
     if (rate) {
       var id = rate.getAttribute("data-rate");
@@ -3507,6 +3995,10 @@
       state.providerId = e.target.value;
       renderGenerate();
     }
+    var createRef = e.target.closest("[data-create-ref]");
+    if (createRef) {
+      toggleCreateSelected(createRef.getAttribute("data-create-ref"), createRef.checked);
+    }
   });
 
   if (els.copyLogBtn) els.copyLogBtn.addEventListener("click", function () {
@@ -3517,6 +4009,37 @@
     var text = window.CRSUtil ? CRSUtil.logText() : "";
     downloadBlob(new Blob([text], { type: "text/plain" }), "crs-log.txt");
   });
+
+  if (els.createPickBtn && els.createFileInput) {
+    els.createPickBtn.addEventListener("click", function () { els.createFileInput.click(); });
+    els.createFileInput.addEventListener("change", function () {
+      addCreateFiles(els.createFileInput.files);
+      els.createFileInput.value = "";
+    });
+  }
+  if (els.createPrompt) els.createPrompt.addEventListener("input", function () {
+    state.createPrompt = els.createPrompt.value;
+    if (els.createNotice && /nude or sexual edits of real people/i.test(els.createNotice.textContent || "") && !promptGuardMessage(createPromptText(), "create")) {
+      setNotice(els.createNotice, "", false);
+    }
+    renderCreate();
+  });
+  if (els.createModel) els.createModel.addEventListener("change", function () {
+    state.createModel = els.createModel.value || GENERATE_MODEL;
+    renderCreate();
+    persistState();
+  });
+  if (els.createSize) els.createSize.addEventListener("change", function () {
+    state.createSize = els.createSize.value || "768x1024";
+    renderCreate();
+    persistState();
+  });
+  if (els.createConsent) els.createConsent.addEventListener("change", function () {
+    state.createConsent = !!els.createConsent.checked;
+    renderCreate();
+    persistState();
+  });
+  if (els.createGenerateBtn) els.createGenerateBtn.addEventListener("click", function () { runCreateGenerate(); });
 
   window.CRS = {
     VERSION: VERSION,
@@ -3534,12 +4057,39 @@
         normBackground: state.normBackground,
         normClothing: state.normClothing,
         normClothingOther: state.normClothingOther,
-        normBodyConsent: !!state.normBodyConsent
+        normBodyConsent: !!state.normBodyConsent,
+        createPrompt: state.createPrompt,
+        createModel: state.createModel,
+        createSize: state.createSize,
+        createConsent: !!state.createConsent,
+        createSelected: (state.createSelected || []).slice(),
+        createUploads: state.createUploads,
+        createResults: state.createResults
       };
     },
     clothingConsentOk: clothingConsentOk,
     clothingReadyMessage: clothingReadyMessage,
     clothingGuardMessage: clothingGuardMessage,
+    promptGuardMessage: promptGuardMessage,
+    createReadyMessage: createReadyMessage,
+    addCreateFiles: addCreateFiles,
+    runCreateGenerate: runCreateGenerate,
+    useCreateAsReference: useCreateAsReference,
+    toggleCreateSelected: toggleCreateSelected,
+    selectedCreateRefs: selectedCreateRefs,
+    addTestNormResult: function (dataUrl, label) {
+      var result = addResult({
+        shotId: "front-close",
+        providerId: "pollinations",
+        dataUrl: dataUrl || "",
+        source: "test",
+        caption: label || "test normalized"
+      });
+      if (dataUrl) fileMap["result:" + result.id] = dataUrlToBlob(dataUrl);
+      renderCreate();
+      persistState();
+      return result.id;
+    },
     buildGeneratePrompt: function (shotId) {
       return buildGeneratePrompt(shotById(shotId) || SHOTS[0], state.identity, state.classWord);
     },
