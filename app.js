@@ -105,7 +105,7 @@
       "recog-run", "recog-reset-default", "recog-mode-single", "recog-mode-bench", "recog-single-run", "bench-source", "bench-synth-n", "bench-own-n", "bench-source-hint", "bench-concurrency", "bench-estimate", "bench-run", "bench-stop", "bench-progress", "bench-note", "bench-results", "bench-summary", "bench-leaderboard", "bench-set-default", "bench-export-json", "bench-export-csv", "bench-matrix-model", "bench-matrix", "bench-highlights", "rule-threshold", "rule-second", "rule-second-model", "rule-models", "recog-note", "recog-results", "recog-results-summary", "recog-results-grid",
       "select-hint", "select-grid", "confirm-select",
       "norm-background", "norm-clothing", "norm-other-box", "norm-clothing-other", "norm-other-hint", "norm-body-consent-box", "norm-body-consent", "norm-body-consent-hint",
-      "goal-fill", "goal-count", "goal-slots", "gen-shot", "gen-next-hint", "provider-row",
+      "goal-fill", "goal-count", "goal-slots", "gen-shot", "custom-outfit", "gen-next-hint", "provider-row",
       "cost-estimate", "manual-box", "manual-prompt", "copy-prompt-btn", "manual-upload",
       "generate-btn", "run-all-btn", "gen-notice", "results-empty", "results",
       "log-list", "done-banner", "export-btn", "export-btn-always", "reset-btn", "global-reset",
@@ -148,6 +148,7 @@
       providerId: "pollinations",
       normBackground: "grey-seamless",
       normClothing: "jeans-white-tee",
+      customOutfit: "",
       normClothingOther: "",
       normBodyConsent: false,
       results: [],
@@ -2594,7 +2595,10 @@
       "Exact framing: " + s.label + " (" + s.framing + ").",
       "Sharp focus on face and body. Photorealistic, high detail, no blur."
     ];
-    if (isBodyRefClothing()) {
+    var custom = (state.customOutfit || "").trim();
+    if (custom) {
+      lines.push("The person is wearing " + custom + ". Keep the clothing exactly as described.");
+    } else if (isBodyRefClothing()) {
       lines.push(BODY_REF_STYLE);
       if (state.normClothing === "other") {
         lines.push("The person is wearing " + (otherClothingText() || "the described garments") + ". Fully clothed in the described garments, opaque.");
@@ -2886,6 +2890,7 @@
   function renderGenerate() {
     if (els.genShot && !els.genShot.options.length) els.genShot.innerHTML = shotOptions(state.genShotId);
     if (els.genShot && state.genShotId) els.genShot.value = state.genShotId;
+    if (els["custom-outfit"]) els["custom-outfit"].value = state.customOutfit || "";
     if (els.genNextHint) {
       var next = nextNeededShot();
       els.genNextHint.textContent = acceptedResults().length >= GOAL
@@ -3351,6 +3356,10 @@
   if (els.exportBtn) els.exportBtn.addEventListener("click", exportZip);
   if (els.exportBtnAlways) els.exportBtnAlways.addEventListener("click", exportZip);
   if (els.genShot) els.genShot.addEventListener("change", function () { state.genShotId = els.genShot.value; });
+  if (els["custom-outfit"]) els["custom-outfit"].addEventListener("input", function () {
+    state.customOutfit = els["custom-outfit"].value || "";
+    scheduleSave();
+  });
   if (els.normBackground) els.normBackground.addEventListener("change", function () {
     if (els.normBackground.options[els.normBackground.selectedIndex].disabled) {
       els.normBackground.value = "grey-seamless";

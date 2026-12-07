@@ -331,6 +331,11 @@
           <span>Target shot</span>
           <select id="gen-shot"></select>
         </label>
+        <label class="field">
+          <span>Custom outfit (optional, overrides normalize clothing for this generation)</span>
+          <input type="text" id="custom-outfit" maxlength="240" placeholder="e.g. white lace lingerie, wet yellow string bikini, black tank and shorts">
+        </label>
+        <p class="hint">Leave blank to use the clothing chosen on Normalize. After the five are accepted you can generate individual new images with any outfit.</p>
         <p id="gen-next-hint" class="hint"></p>
         <fieldset class="providers">
           <legend>Provider</legend>
