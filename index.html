@@ -336,6 +336,34 @@
           <input type="text" id="custom-outfit" maxlength="240" placeholder="e.g. white lace lingerie, wet yellow string bikini, black tank and shorts">
         </label>
         <p class="hint">Leave blank to use the clothing chosen on Normalize. After the five are accepted you can generate individual new images with any outfit.</p>
+
+        <label class="field">
+          <span>Image model</span>
+          <select id="gen-model">
+            <option value="black-forest-labs/flux.2-klein-4b" selected>FLUX.2 Klein 4B (fast, ~0.005 pollen) — best for edits</option>
+            <option value="black-forest-labs/flux.1-schnell">FLUX.1 Schnell (very fast, ~0.002 pollen)</option>
+            <option value="black-forest-labs/flux.1.1-pro">FLUX.1.1 Pro (~0.03 pollen)</option>
+            <option value="black-forest-labs/flux.1-kontext-pro">FLUX.1 Kontext Pro (~0.03 pollen) — strong edits</option>
+            <option value="black-forest-labs/flux.2-flex">FLUX.2 Flex (~0.0375 pollen)</option>
+          </select>
+        </label>
+        <p id="gen-model-info" class="hint">FLUX.2 Klein 4B — good balance of speed and quality for reference-based generation.</p>
+
+        <div class="gen-params">
+          <label class="field">
+            <span>Size</span>
+            <select id="gen-size">
+              <option value="768x1024" selected>768×1024 (portrait)</option>
+              <option value="1024x1024">1024×1024 (square)</option>
+              <option value="1024x768">1024×768 (landscape)</option>
+              <option value="512x768">512×768 (smaller portrait)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>Seed (optional, blank = random)</span>
+            <input type="number" id="gen-seed" placeholder="random" min="0" step="1">
+          </label>
+        </div>
         <p id="gen-next-hint" class="hint"></p>
         <fieldset class="providers">
           <legend>Provider</legend>

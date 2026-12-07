@@ -105,7 +105,7 @@
       "recog-run", "recog-reset-default", "recog-mode-single", "recog-mode-bench", "recog-single-run", "bench-source", "bench-synth-n", "bench-own-n", "bench-source-hint", "bench-concurrency", "bench-estimate", "bench-run", "bench-stop", "bench-progress", "bench-note", "bench-results", "bench-summary", "bench-leaderboard", "bench-set-default", "bench-export-json", "bench-export-csv", "bench-matrix-model", "bench-matrix", "bench-highlights", "rule-threshold", "rule-second", "rule-second-model", "rule-models", "recog-note", "recog-results", "recog-results-summary", "recog-results-grid",
       "select-hint", "select-grid", "confirm-select",
       "norm-background", "norm-clothing", "norm-other-box", "norm-clothing-other", "norm-other-hint", "norm-body-consent-box", "norm-body-consent", "norm-body-consent-hint",
-      "goal-fill", "goal-count", "goal-slots", "gen-shot", "custom-outfit", "gen-next-hint", "provider-row",
+      "goal-fill", "goal-count", "goal-slots", "gen-shot", "custom-outfit", "gen-model", "gen-model-info", "gen-size", "gen-seed", "gen-next-hint", "provider-row",
       "cost-estimate", "manual-box", "manual-prompt", "copy-prompt-btn", "manual-upload",
       "generate-btn", "run-all-btn", "gen-notice", "results-empty", "results",
       "log-list", "done-banner", "export-btn", "export-btn-always", "reset-btn", "global-reset",
@@ -149,6 +149,9 @@
       normBackground: "grey-seamless",
       normClothing: "jeans-white-tee",
       customOutfit: "",
+      genModel: "black-forest-labs/flux.2-klein-4b",
+      genSize: "768x1024",
+      genSeed: "",
       normClothingOther: "",
       normBodyConsent: false,
       results: [],
@@ -2698,10 +2701,16 @@
     result.seed = seed;
     result.status = "pending";
     render();
-    setNotice(els.genNotice, "Generating " + shot.label + " with " + GENERATE_MODEL + " · about " + KLEIN_COST + " pollen…", false);
+    var modelName = (els["gen-model"] && els["gen-model"].value) || GENERATE_MODEL;
+    setNotice(els.genNotice, "Generating " + shot.label + " with " + modelName + "…", false);
 
     var form = new FormData();
-    form.append("model", GENERATE_MODEL);
+    var model = (els["gen-model"] && els["gen-model"].value) || state.genModel || GENERATE_MODEL;
+    form.append("model", model);
+    var size = (els["gen-size"] && els["gen-size"].value) || state.genSize || "768x1024";
+    form.append("size", size);
+    var seedInput = els["gen-seed"] && els["gen-seed"].value;
+    if (seedInput) form.append("seed", seedInput);
     form.append("prompt", buildGeneratePrompt(shot, state.identity, state.classWord));
     form.append("size", "768x1024");
     form.append("seed", String(seed));
@@ -2891,6 +2900,10 @@
     if (els.genShot && !els.genShot.options.length) els.genShot.innerHTML = shotOptions(state.genShotId);
     if (els.genShot && state.genShotId) els.genShot.value = state.genShotId;
     if (els["custom-outfit"]) els["custom-outfit"].value = state.customOutfit || "";
+    if (els["gen-model"]) els["gen-model"].value = state.genModel || "black-forest-labs/flux.2-klein-4b";
+    if (els["gen-size"]) els["gen-size"].value = state.genSize || "768x1024";
+    if (els["gen-seed"]) els["gen-seed"].value = state.genSeed || "";
+    updateModelInfo();
     if (els.genNextHint) {
       var next = nextNeededShot();
       els.genNextHint.textContent = acceptedResults().length >= GOAL
@@ -3350,6 +3363,19 @@
     }
   });
   if (els.confirmSelect) els.confirmSelect.addEventListener("click", confirmSelect);
+
+  function updateModelInfo() {
+    var info = {
+      "black-forest-labs/flux.2-klein-4b": "FLUX.2 Klein 4B — fast, good for reference edits, ~0.005 pollen.",
+      "black-forest-labs/flux.1-schnell": "FLUX.1 Schnell — very fast, lower quality, ~0.002 pollen.",
+      "black-forest-labs/flux.1.1-pro": "FLUX.1.1 Pro — higher quality, slower, ~0.03 pollen.",
+      "black-forest-labs/flux.1-kontext-pro": "FLUX.1 Kontext Pro — strong image-to-image, ~0.03 pollen.",
+      "black-forest-labs/flux.2-flex": "FLUX.2 Flex — flexible, ~0.0375 pollen."
+    };
+    var m = state.genModel || "black-forest-labs/flux.2-klein-4b";
+    if (els["gen-model-info"]) els["gen-model-info"].textContent = info[m] || m;
+  }
+
   if (els.generateBtn) els.generateBtn.addEventListener("click", runGenerate);
   if (els.runAllBtn) els.runAllBtn.addEventListener("click", runAllRemaining);
   if (els.resetBtn) els.resetBtn.addEventListener("click", resetAll);
@@ -3358,6 +3384,19 @@
   if (els.genShot) els.genShot.addEventListener("change", function () { state.genShotId = els.genShot.value; });
   if (els["custom-outfit"]) els["custom-outfit"].addEventListener("input", function () {
     state.customOutfit = els["custom-outfit"].value || "";
+    scheduleSave();
+  });
+  if (els["gen-model"]) els["gen-model"].addEventListener("change", function () {
+    state.genModel = els["gen-model"].value;
+    updateModelInfo();
+    scheduleSave();
+  });
+  if (els["gen-size"]) els["gen-size"].addEventListener("change", function () {
+    state.genSize = els["gen-size"].value;
+    scheduleSave();
+  });
+  if (els["gen-seed"]) els["gen-seed"].addEventListener("input", function () {
+    state.genSeed = els["gen-seed"].value || "";
     scheduleSave();
   });
   if (els.normBackground) els.normBackground.addEventListener("change", function () {
