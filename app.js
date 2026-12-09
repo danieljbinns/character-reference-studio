@@ -1,1 +1,1 @@
-$(cat /tmp/app.js)
+PLACEHOLDER_WILL_REPLACE
