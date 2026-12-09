@@ -224,7 +224,7 @@ $('buildPrompt').onclick = () => {
   if (pose.length) parts.push(pose.join(', '));
   if (clothing.length) parts.push(clothing.join(', '));
   if (loc.length) parts.push(loc.join(', '));
-  parts.push('keep face hair glasses tattoos, natural skin texture, photorealistic');
+  parts.push('natural skin texture, photorealistic');
   $('prompt').value = parts.join(', ');
   $('scenarioStatus').textContent = 'Prompt built. Switch to Generate to run.';
   log('Built prompt from scenario chips');
