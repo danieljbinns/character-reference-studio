@@ -1186,3 +1186,18 @@ main { max-width: 1100px; margin: 0 auto; padding: 18px clamp(16px, 4vw, 40px) 4
 .create-options select { width: 100%; min-width: 0; max-width: 100%; }
 .create-ref-grid input[type="checkbox"] { width: 18px; height: 18px; }
 #create-ready-hint { margin: 10px 0 0; }
+
+.template-chips .chip {
+  background: #2a3a36;
+  color: #e8d7b0;
+  border: 1px solid #3d524c;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.template-chips .chip.active {
+  background: #e8d7b0;
+  color: #1f3a34;
+  border-color: #e8d7b0;
+}

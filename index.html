@@ -332,6 +332,32 @@
           <span>Target shot</span>
           <select id="gen-shot"></select>
         </label>
+        <div class="field">
+          <span>Template (fills custom outfit)</span>
+          <div id="template-chips" class="template-chips" style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">
+            <button type="button" class="chip" data-template="basic white underwear">Basic underwear</button>
+            <button type="button" class="chip" data-template="white lace lingerie, sheer lace, deep cleavage">Lace lingerie</button>
+            <button type="button" class="chip" data-template="white bikini">Bikini</button>
+            <button type="button" class="chip" data-template="topless, bare chest, real nipples">Topless</button>
+            <button type="button" class="chip" data-template="fully nude">Nude</button>
+            <button type="button" class="chip" data-template="shower, wet, nude">Shower</button>
+            <button type="button" class="chip" data-template="on bed, nude">Bed</button>
+            <button type="button" class="chip" data-template="standing front">Standing front</button>
+            <button type="button" class="chip" data-template="standing side profile">Standing side</button>
+            <button type="button" class="chip" data-template="standing back view">Standing back</button>
+            <button type="button" class="chip" data-template="sitting">Sitting</button>
+            <button type="button" class="chip" data-template="lying on back">Lying</button>
+            <button type="button" class="chip" data-template="on hands and knees, doggy">Doggy</button>
+            <button type="button" class="chip" data-template="face down ass up">Face down ass up</button>
+            <button type="button" class="chip" data-template="cowgirl">Cowgirl</button>
+            <button type="button" class="chip" data-template="legs held back beside body">Legs held back</button>
+            <button type="button" class="chip" data-template="squatting">Squatting</button>
+            <button type="button" class="chip" data-template="twerking">Twerking</button>
+            <button type="button" class="chip" data-template="standing one leg up">One leg up</button>
+            <button type="button" class="chip" data-template="bedside">Bedside</button>
+            <button type="button" class="chip" data-template="lying masturbating">Lying masturbating</button>
+          </div>
+        </div>
         <label class="field">
           <span>Custom outfit (optional, overrides normalize clothing for this generation)</span>
           <input type="text" id="custom-outfit" maxlength="240" placeholder="e.g. white lace lingerie, wet yellow string bikini, black tank and shorts">
@@ -690,5 +716,21 @@
   <footer class="site-foot">
     <p><a href="https://pollinations.ai/?ref=badge">Built with pollinations.ai</a> · Character Reference Studio v3.4.1 · Not for LoRA training in this build.</p>
   </footer>
+  <script>
+    document.addEventListener('DOMContentLoaded', function () {
+      var chips = document.getElementById('template-chips');
+      var outfit = document.getElementById('custom-outfit');
+      if (chips && outfit) {
+        chips.addEventListener('click', function (e) {
+          var btn = e.target.closest('.chip');
+          if (!btn) return;
+          var t = btn.getAttribute('data-template');
+          if (t) outfit.value = t;
+          chips.querySelectorAll('.chip').forEach(function (c) { c.classList.remove('active'); });
+          btn.classList.add('active');
+        });
+      }
+    });
+  </script>
 </body>
 </html>
