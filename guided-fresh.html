@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Guided Session — Character Reference Studio</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #0f0f0f; color: #eee; margin: 0; padding: 20px; }
+  h1 { font-weight: 500; font-size: 1.4rem; margin-bottom: 8px; }
+  .card { background: #1a1a1a; border-radius: 12px; padding: 20px; margin-bottom: 16px; max-width: 720px; }
+  label { display: block; margin: 12px 0 4px; font-size: 0.9rem; color: #aaa; }
+  input, select, textarea, button { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #333; background: #111; color: #eee; font-size: 1rem; box-sizing: border-box; }
+  button { background: #2563eb; border: none; cursor: pointer; margin-top: 12px; font-weight: 500; }
+  button:hover { background: #1d4ed8; }
+  button.secondary { background: #333; }
+  #preview { max-width: 100%; border-radius: 8px; margin-top: 12px; }
+  #status { margin-top: 12px; font-size: 0.9rem; color: #888; }
+  .row { display: flex; gap: 8px; }
+  .row > * { flex: 1; }
+</style>
+</head>
+<body>
+<h1>Guided Session</h1>
+<p style="color:#888;margin-top:0">Upload → choose → generate → review → next</p>
+
+<div class="card">
+  <label>Pollinations API Key</label>
+  <input id="key" type="password" placeholder="sk_..." value="">
+  <label>Reference image</label>
+  <input id="file" type="file" accept="image/*">
+  <img id="refPreview" style="max-width:200px;margin-top:8px;display:none;border-radius:8px">
+</div>
+
+<div class="card">
+  <label>Clothing</label>
+  <select id="clothing">
+    <option>white lace lingerie</option>
+    <option>white bikini</option>
+    <option>topless, natural breasts</option>
+    <option>fully nude</option>
+    <option>fully nude, legs open, detailed</option>
+  </select>
+  <label>Pose</label>
+  <select id="pose">
+    <option>standing front full body</option>
+    <option>standing side full body</option>
+    <option>standing back full body</option>
+    <option>sitting on bed</option>
+    <option>lying on back legs open</option>
+    <option>on hands and knees doggy style</option>
+  </select>
+  <label>Extra correction (optional)</label>
+  <textarea id="correction" rows="2" placeholder="e.g. more natural skin, fix face, tighter crop"></textarea>
+  <button id="generate">Generate</button>
+  <div id="status"></div>
+  <img id="preview">
+</div>
+
+<div class="card" id="actions" style="display:none">
+  <div class="row">
+    <button id="accept" class="secondary">Accept & keep for next</button>
+    <button id="download">Download</button>
+  </div>
+</div>
+
+<script>
+const keyEl = document.getElementById('key');
+const fileEl = document.getElementById('file');
+const refPreview = document.getElementById('refPreview');
+const status = document.getElementById('status');
+const preview = document.getElementById('preview');
+const actions = document.getElementById('actions');
+
+let refUrl = null;
+let lastResultUrl = null;
+
+keyEl.value = localStorage.getItem('pollen_key') || '';
+keyEl.addEventListener('change', () => localStorage.setItem('pollen_key', keyEl.value));
+
+fileEl.addEventListener('change', async () => {
+  const file = fileEl.files[0];
+  if (!file) return;
+  refPreview.src = URL.createObjectURL(file);
+  refPreview.style.display = 'block';
+  status.textContent = 'Uploading reference...';
+  const key = keyEl.value.trim();
+  if (!key) { status.textContent = 'Enter API key first'; return; }
+  const fd = new FormData();
+  fd.append('file', file);
+  const res = await fetch('https://media.pollinations.ai/upload', {
+    method: 'POST',
+    headers: { 'Authorization': 'Bearer ' + key },
+    body: fd
+  });
+  const data = await res.json();
+  refUrl = data.url;
+  status.textContent = 'Reference ready';
+});
+
+document.getElementById('generate').addEventListener('click', async () => {
+  const key = keyEl.value.trim();
+  if (!key || !refUrl) { status.textContent = 'Need key + reference'; return; }
+  const clothing = document.getElementById('clothing').value;
+  const pose = document.getElementById('pose').value;
+  const correction = document.getElementById('correction').value.trim();
+  let prompt = `same woman, ${pose}, ${clothing}, keep face hair glasses tattoos, natural skin texture, photorealistic`;
+  if (correction) prompt += ', ' + correction;
+
+  status.textContent = 'Generating...';
+  preview.src = '';
+  actions.style.display = 'none';
+
+  const body = {
+    model: 'black-forest-labs/flux.2-klein-4b',
+    prompt,
+    image: refUrl,
+    size: '1024x1024',
+    seed: Math.floor(Math.random() * 100000),
+    safe: false,
+    response_format: 'url'
+  };
+
+  const res = await fetch('https://gen.pollinations.ai/v1/images/edits', {
+    method: 'POST',
+    headers: {
+      'Authorization': 'Bearer ' + key,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(body)
+  });
+  const data = await res.json();
+  if (data.data && data.data[0]) {
+    lastResultUrl = data.data[0].url;
+    preview.src = lastResultUrl;
+    status.textContent = 'Done';
+    actions.style.display = 'block';
+  } else {
+    status.textContent = 'Error: ' + JSON.stringify(data);
+  }
+});
+
+document.getElementById('accept').addEventListener('click', () => {
+  if (lastResultUrl) {
+    refUrl = lastResultUrl;
+    refPreview.src = lastResultUrl;
+    status.textContent = 'Accepted — this is now the reference for the next generation';
+  }
+});
+
+document.getElementById('download').addEventListener('click', () => {
+  if (!lastResultUrl) return;
+  const a = document.createElement('a');
+  a.href = lastResultUrl;
+  a.download = 'guided-' + Date.now() + '.jpg';
+  a.click();
+});
+</script>
+</body>
+</html>
