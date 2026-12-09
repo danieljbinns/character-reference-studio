@@ -80,6 +80,9 @@
     <label>Reference image</label>
     <input id="file" type="file" accept="image/*">
     <img id="refThumb" class="ref-thumb">
+    <label>Subject description (used in all prompts)</label>
+    <input id="subject" type="text" placeholder="e.g. young woman with dark hair and glasses, or the person in the photo">
+    <div class="note">Prompts use this instead of a fixed person. Leave blank for “the person in the reference”.</div>
     <div id="uploadStatus" class="note"></div>
     <div class="row">
       <button id="toChoose">Continue</button>
@@ -149,50 +152,50 @@
 <script>
 const OPTIONS = [
   // Face / Identity
-  { cat: "Face", name: "Close face lock", prompt: "same woman, close-up head and shoulders, neutral expression, keep exact face hair glasses tattoos, natural skin texture, photorealistic studio, no extra face tattoos, clean face" },
-  { cat: "Face", name: "Waist-up portrait", prompt: "same woman, waist-up front, natural lighting, keep exact face hair glasses tattoos, natural skin, photorealistic" },
+  { cat: "Face", name: "Close face lock", prompt: "{{subject}}, close-up head and shoulders, neutral expression, keep exact face hair glasses tattoos, natural skin texture, photorealistic studio, no extra face tattoos, clean face" },
+  { cat: "Face", name: "Waist-up portrait", prompt: "{{subject}}, waist-up front, natural lighting, keep exact face hair glasses tattoos, natural skin, photorealistic" },
 
   // Clothed / Lingerie
-  { cat: "Lingerie", name: "Lace lingerie front", prompt: "same woman, standing front full body, wearing very detailed white lace lingerie set, open lace areas, deep cleavage, sheer lace, keep face hair glasses tattoos, natural skin, photorealistic" },
-  { cat: "Lingerie", name: "Lace lingerie side", prompt: "same woman, standing side view, wearing very detailed white lace lingerie, sheer lace details, keep face hair glasses tattoos, natural skin, photorealistic" },
-  { cat: "Lingerie", name: "Tiny bikini front", prompt: "same woman, standing front full body, wearing a tiny white string bikini, keep face hair glasses tattoos, natural skin, photorealistic" },
-  { cat: "Lingerie", name: "Tiny bikini wet", prompt: "same woman, standing front, wet tiny white bikini clinging to skin, water droplets, keep face hair glasses tattoos, natural skin, photorealistic" },
-  { cat: "Lingerie", name: "Hooters server", prompt: "same woman at Hooters restaurant, wet cropped white Hooters tank top with owl logo showing underboob, very tight orange shorts, wet glistening skin, seductive server pose leaning on table looking back, keep face hair glasses tattoos, photorealistic" },
-  { cat: "Lingerie", name: "Hooters front", prompt: "same woman at Hooters, front view, wet cropped white tank top underboob, tight orange shorts, wet skin, confident pose hand on hip, keep face hair glasses tattoos, photorealistic" },
-  { cat: "Lingerie", name: "Yoga underwear", prompt: "same woman, standing front, plain opaque sports bra and yoga shorts, athletic pose, keep face hair glasses tattoos, natural skin, photorealistic" },
-  { cat: "Lingerie", name: "Playboy bunny", prompt: "same woman as a Playboy bunny, iconic black satin bunny suit with deep cleavage, bunny ears and tail, wet glistening skin, confident pose, keep face hair glasses tattoos, photorealistic" },
+  { cat: "Lingerie", name: "Lace lingerie front", prompt: "{{subject}}, standing front full body, wearing very detailed white lace lingerie set, open lace areas, deep cleavage, sheer lace, keep face hair glasses tattoos, natural skin, photorealistic" },
+  { cat: "Lingerie", name: "Lace lingerie side", prompt: "{{subject}}, standing side view, wearing very detailed white lace lingerie, sheer lace details, keep face hair glasses tattoos, natural skin, photorealistic" },
+  { cat: "Lingerie", name: "Tiny bikini front", prompt: "{{subject}}, standing front full body, wearing a tiny white string bikini, keep face hair glasses tattoos, natural skin, photorealistic" },
+  { cat: "Lingerie", name: "Tiny bikini wet", prompt: "{{subject}}, standing front, wet tiny white bikini clinging to skin, water droplets, keep face hair glasses tattoos, natural skin, photorealistic" },
+  { cat: "Lingerie", name: "Hooters server", prompt: "{{subject}} at Hooters restaurant, wet cropped white Hooters tank top with owl logo showing underboob, very tight orange shorts, wet glistening skin, seductive server pose leaning on table looking back, keep face hair glasses tattoos, photorealistic" },
+  { cat: "Lingerie", name: "Hooters front", prompt: "{{subject}} at Hooters, front view, wet cropped white tank top underboob, tight orange shorts, wet skin, confident pose hand on hip, keep face hair glasses tattoos, photorealistic" },
+  { cat: "Lingerie", name: "Yoga underwear", prompt: "{{subject}}, standing front, plain opaque sports bra and yoga shorts, athletic pose, keep face hair glasses tattoos, natural skin, photorealistic" },
+  { cat: "Lingerie", name: "Playboy bunny", prompt: "{{subject}} as a Playboy bunny, iconic black satin bunny suit with deep cleavage, bunny ears and tail, wet glistening skin, confident pose, keep face hair glasses tattoos, photorealistic" },
 
   // Nude full body
-  { cat: "Nude full", name: "Nude front", prompt: "same woman, standing front full body, remove all clothes completely, fully nude, bare skin only, natural detailed anatomy, realistic skin texture, keep face hair glasses tattoos, photorealistic" },
-  { cat: "Nude full", name: "Nude back", prompt: "same woman, standing back view full body, remove all clothes completely, fully nude, bare skin, natural skin texture, keep face hair glasses tattoos, photorealistic" },
-  { cat: "Nude full", name: "Nude side", prompt: "same woman, standing side view full body, remove all clothes completely, fully nude, bare skin, natural breasts and ass, keep face hair glasses tattoos, photorealistic" },
-  { cat: "Nude full", name: "Nude 3/4", prompt: "same woman, standing three-quarter view full body, remove all clothes completely, fully nude, bare skin, natural anatomy, keep face hair glasses tattoos, photorealistic" },
-  { cat: "Nude full", name: "Shower nude", prompt: "same woman in a steamy shower, fully nude, remove all clothes completely, water running over bare skin, natural skin texture, keep face hair glasses tattoos, photorealistic" },
-  { cat: "Nude full", name: "Bed nude front", prompt: "same woman lying on white bed, fully nude, remove all clothes completely, soft lighting, natural skin, keep face hair glasses tattoos, photorealistic" },
+  { cat: "Nude full", name: "Nude front", prompt: "{{subject}}, standing front full body, remove all clothes completely, fully nude, bare skin only, natural detailed anatomy, realistic skin texture, keep face hair glasses tattoos, photorealistic" },
+  { cat: "Nude full", name: "Nude back", prompt: "{{subject}}, standing back view full body, remove all clothes completely, fully nude, bare skin, natural skin texture, keep face hair glasses tattoos, photorealistic" },
+  { cat: "Nude full", name: "Nude side", prompt: "{{subject}}, standing side view full body, remove all clothes completely, fully nude, bare skin, natural breasts and ass, keep face hair glasses tattoos, photorealistic" },
+  { cat: "Nude full", name: "Nude 3/4", prompt: "{{subject}}, standing three-quarter view full body, remove all clothes completely, fully nude, bare skin, natural anatomy, keep face hair glasses tattoos, photorealistic" },
+  { cat: "Nude full", name: "Shower nude", prompt: "{{subject}} in a steamy shower, fully nude, remove all clothes completely, water running over bare skin, natural skin texture, keep face hair glasses tattoos, photorealistic" },
+  { cat: "Nude full", name: "Bed nude front", prompt: "{{subject}} lying on white bed, fully nude, remove all clothes completely, soft lighting, natural skin, keep face hair glasses tattoos, photorealistic" },
 
   // Closeups & detail
-  { cat: "Closeup", name: "Tits closeup", prompt: "same woman, close-up on bare breasts, remove all clothes completely, fully nude, natural realistic nipples and areola, high detail skin texture, keep face hair glasses tattoos visible if possible, photorealistic" },
-  { cat: "Closeup", name: "Pussy closeup front", prompt: "same woman, close-up front view of vagina, remove all clothes completely, fully nude, legs slightly open, natural detailed labia and clit hood, realistic skin texture, high detail, photorealistic" },
-  { cat: "Closeup", name: "Pussy spread close", prompt: "same woman, close-up, fingers spreading labia, remove all clothes completely, fully nude, detailed natural pink labia, clit hood visible, realistic skin texture, high detail, photorealistic" },
-  { cat: "Closeup", name: "Ass close rear", prompt: "same woman, rear close-up on ass, remove all clothes completely, fully nude, natural ass crack and anus visible, realistic skin texture, high detail, photorealistic" },
-  { cat: "Closeup", name: "Ass spread close", prompt: "same woman, rear close-up, ass spread, remove all clothes completely, fully nude, detailed natural anus and ass crack, realistic skin, high detail, photorealistic" },
-  { cat: "Closeup", name: "Waist-up nude", prompt: "same woman, waist-up front, fully nude, remove all clothes completely, natural breasts and skin texture, keep face hair glasses tattoos, no face tattoos, clean face, photorealistic" },
+  { cat: "Closeup", name: "Tits closeup", prompt: "{{subject}}, close-up on bare breasts, remove all clothes completely, fully nude, natural realistic nipples and areola, high detail skin texture, keep face hair glasses tattoos visible if possible, photorealistic" },
+  { cat: "Closeup", name: "Pussy closeup front", prompt: "{{subject}}, close-up front view of vagina, remove all clothes completely, fully nude, legs slightly open, natural detailed labia and clit hood, realistic skin texture, high detail, photorealistic" },
+  { cat: "Closeup", name: "Pussy spread close", prompt: "{{subject}}, close-up, fingers spreading labia, remove all clothes completely, fully nude, detailed natural pink labia, clit hood visible, realistic skin texture, high detail, photorealistic" },
+  { cat: "Closeup", name: "Ass close rear", prompt: "{{subject}}, rear close-up on ass, remove all clothes completely, fully nude, natural ass crack and anus visible, realistic skin texture, high detail, photorealistic" },
+  { cat: "Closeup", name: "Ass spread close", prompt: "{{subject}}, rear close-up, ass spread, remove all clothes completely, fully nude, detailed natural anus and ass crack, realistic skin, high detail, photorealistic" },
+  { cat: "Closeup", name: "Waist-up nude", prompt: "{{subject}}, waist-up front, fully nude, remove all clothes completely, natural breasts and skin texture, keep face hair glasses tattoos, no face tattoos, clean face, photorealistic" },
 
   // Poses
-  { cat: "Poses", name: "Nude legs open", prompt: "same woman, lying on back on bed, legs spread wide, knees up, remove all clothes completely, fully nude, bare breasts and natural labia visible, no tape no underwear, keep face hair glasses tattoos, photorealistic" },
-  { cat: "Poses", name: "Nude doggy", prompt: "same woman, on hands and knees on bed, doggy style, ass up, remove all clothes completely, fully nude, no bra no panties, bare skin, natural skin, keep face hair glasses tattoos, photorealistic" },
-  { cat: "Poses", name: "Nude doggy rear", prompt: "same woman, on hands and knees, ass up facing camera, remove all clothes completely, fully nude, detailed ass and natural anus, realistic skin, photorealistic" },
-  { cat: "Poses", name: "Squatting nude", prompt: "same woman, squatting nude facing camera, remove all clothes completely, fully nude, thighs open, natural vagina visible, realistic skin texture, keep face hair glasses tattoos, photorealistic" },
-  { cat: "Poses", name: "Squatting rear", prompt: "same woman, squatting nude from behind, remove all clothes completely, fully nude, ass and natural anus visible, realistic skin, photorealistic" },
-  { cat: "Poses", name: "Masturbating front", prompt: "same woman, lying on back legs open, masturbating, remove all clothes completely, fully nude, fingers on natural labia, detailed anatomy, realistic skin, keep face hair glasses tattoos, photorealistic" },
-  { cat: "Poses", name: "Masturbating close", prompt: "same woman, close-up of masturbating, remove all clothes completely, fully nude, fingers spreading or touching natural labia, detailed clit hood, realistic wet skin texture, photorealistic" },
-  { cat: "Poses", name: "Squirting", prompt: "same woman, lying on back legs wide open, squirting, remove all clothes completely, fully nude, natural vagina with fluid, realistic skin, detailed anatomy, photorealistic" },
-  { cat: "Poses", name: "Sitting open", prompt: "same woman, sitting on bed edge, legs open, remove all clothes completely, fully nude, bare skin, natural vagina visible, keep face hair glasses tattoos, photorealistic" },
-  { cat: "Poses", name: "On back legs held", prompt: "same woman, on back on bed holding legs up and apart, remove all clothes completely, fully nude, natural vagina and ass visible, detailed anatomy, realistic skin, photorealistic" },
+  { cat: "Poses", name: "Nude legs open", prompt: "{{subject}}, lying on back on bed, legs spread wide, knees up, remove all clothes completely, fully nude, bare breasts and natural labia visible, no tape no underwear, keep face hair glasses tattoos, photorealistic" },
+  { cat: "Poses", name: "Nude doggy", prompt: "{{subject}}, on hands and knees on bed, doggy style, ass up, remove all clothes completely, fully nude, no bra no panties, bare skin, natural skin, keep face hair glasses tattoos, photorealistic" },
+  { cat: "Poses", name: "Nude doggy rear", prompt: "{{subject}}, on hands and knees, ass up facing camera, remove all clothes completely, fully nude, detailed ass and natural anus, realistic skin, photorealistic" },
+  { cat: "Poses", name: "Squatting nude", prompt: "{{subject}}, squatting nude facing camera, remove all clothes completely, fully nude, thighs open, natural vagina visible, realistic skin texture, keep face hair glasses tattoos, photorealistic" },
+  { cat: "Poses", name: "Squatting rear", prompt: "{{subject}}, squatting nude from behind, remove all clothes completely, fully nude, ass and natural anus visible, realistic skin, photorealistic" },
+  { cat: "Poses", name: "Masturbating front", prompt: "{{subject}}, lying on back legs open, masturbating, remove all clothes completely, fully nude, fingers on natural labia, detailed anatomy, realistic skin, keep face hair glasses tattoos, photorealistic" },
+  { cat: "Poses", name: "Masturbating close", prompt: "{{subject}}, close-up of masturbating, remove all clothes completely, fully nude, fingers spreading or touching natural labia, detailed clit hood, realistic wet skin texture, photorealistic" },
+  { cat: "Poses", name: "Squirting", prompt: "{{subject}}, lying on back legs wide open, squirting, remove all clothes completely, fully nude, natural vagina with fluid, realistic skin, detailed anatomy, photorealistic" },
+  { cat: "Poses", name: "Sitting open", prompt: "{{subject}}, sitting on bed edge, legs open, remove all clothes completely, fully nude, bare skin, natural vagina visible, keep face hair glasses tattoos, photorealistic" },
+  { cat: "Poses", name: "On back legs held", prompt: "{{subject}}, on back on bed holding legs up and apart, remove all clothes completely, fully nude, natural vagina and ass visible, detailed anatomy, realistic skin, photorealistic" },
 
   // Other
-  { cat: "Other", name: "Women of the World", prompt: "same woman, exactly 22yo, 5'2, 34-24-38 body, slender waist thick bum large breasts, topless tiny g-string bottoms, remove all other clothes, culturally authentic indigenous jewelry, outdoors natural lighting, keep face hair glasses tattoos, photorealistic real human" },
-  { cat: "Other", name: "Tavern wench", prompt: "same woman as a tavern wench, low-cut medieval bodice and short skirt, wet glistening skin, confident pose, keep face hair glasses tattoos, photorealistic" }
+  { cat: "Other", name: "Women of the World", prompt: "{{subject}}, exactly 22yo, 5'2, 34-24-38 body, slender waist thick bum large breasts, topless tiny g-string bottoms, remove all other clothes, culturally authentic indigenous jewelry, outdoors natural lighting, keep face hair glasses tattoos, photorealistic real human" },
+  { cat: "Other", name: "Tavern wench", prompt: "{{subject}} as a tavern wench, low-cut medieval bodice and short skirt, wet glistening skin, confident pose, keep face hair glasses tattoos, photorealistic" }
 ];
 
 const CATS = ["All", ...new Set(OPTIONS.map(o => o.cat))];
@@ -207,6 +210,7 @@ let selectedSet = new Set(OPTIONS.map((_,i)=>i));
 
 $('key').value = key;
 $('key').onchange = () => { key = $('key').value.trim(); localStorage.setItem('pollen_key', key); };
+$('subject').oninput = () => { if (typeof loadPrompt === 'function' && currentPromptIdx != null) loadPrompt(currentPromptIdx); };
 
 function setStep(n) {
   ['s1','s2','s3','s4'].forEach((id,i) => $(id).classList.toggle('on', i+1===n));
@@ -293,10 +297,16 @@ function renderOpts() {
 }
 
 let currentPromptIdx = 0;
+function getSubject() {
+  return ($('subject').value || '').trim() || 'the person in the reference image';
+}
+function applySubject(p) {
+  return p.replace(/\{\{subject\}\}/g, getSubject());
+}
 function loadPrompt(i) {
   currentPromptIdx = i;
-  $('promptEdit').value = OPTIONS[i].prompt;
-  $('promptHint').textContent = 'Editing: ' + OPTIONS[i].name + ' (' + OPTIONS[i].cat + ')';
+  $('promptEdit').value = applySubject(OPTIONS[i].prompt);
+  $('promptHint').textContent = 'Editing: ' + OPTIONS[i].name + ' (' + OPTIONS[i].cat + ') — subject: ' + getSubject();
 }
 
 $('selectAll').onclick = () => {
@@ -313,9 +323,10 @@ async function doGenerate(extra='', opt=null) {
   const useOpt = opt || OPTIONS[currentPromptIdx] || OPTIONS.find((_,i) => selectedSet.has(i)) || OPTIONS[0];
   $('status').textContent = 'Generating…';
   $('preview').style.display = 'none';
-  let prompt = (currentPromptIdx === OPTIONS.indexOf(useOpt) && $('promptEdit').value.trim()) 
+  let raw = (currentPromptIdx === OPTIONS.indexOf(useOpt) && $('promptEdit').value.trim()) 
     ? $('promptEdit').value.trim() 
     : useOpt.prompt;
+  let prompt = applySubject(raw);
   const add = (extra || $('extra').value).trim();
   if (add) prompt += ', ' + add;
 
@@ -402,9 +413,10 @@ async function doFullSet() {
     const i = toRun[n];
     const opt = OPTIONS[i];
     $('galleryStatus').textContent = `Generating ${n+1}/${toRun.length}: ${opt.name}`;
-    let prompt = (i === currentPromptIdx && $('promptEdit').value.trim()) 
+    let raw = (i === currentPromptIdx && $('promptEdit').value.trim()) 
       ? $('promptEdit').value.trim() 
       : opt.prompt;
+    let prompt = applySubject(raw);
     if (extra) prompt += ', ' + extra;
     const body = {
       model: 'black-forest-labs/flux.2-klein-4b',
