@@ -159,20 +159,20 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
 
 <script>
 const OPTIONS = [
-  { name: "Nude front", prompt: "{{subject}}, standing front full body, completely remove all clothing including top and panties, fully nude, bare skin only, no bra, no underwear, natural breasts and natural vagina visible, realistic skin texture, keep face hair glasses tattoos, photorealistic" },
-  { name: "Nude back", prompt: "{{subject}}, standing back view full body, completely remove all clothing including top and panties, no bra no underwear, fully nude, bare skin, natural skin texture, keep face hair glasses tattoos, photorealistic" },
-  { name: "Nude side", prompt: "{{subject}}, standing side view full body, completely remove all clothing including top and panties, no bra no underwear, fully nude, bare skin, natural breasts and ass, keep face hair glasses tattoos, photorealistic" },
-  { name: "Tits closeup", prompt: "{{subject}}, close-up on bare breasts, completely remove all clothing including top and panties, no bra no underwear, fully nude, natural realistic nipples and areola, high detail skin texture, photorealistic" },
-  { name: "Pussy closeup", prompt: "{{subject}}, extreme close-up of exposed vagina, completely nude, no clothing, legs spread, highly detailed realistic labia minora and majora, visible clit hood, natural skin texture with pores, high detail photorealistic, no smoothing, photorealistic" },
-  { name: "Ass close", prompt: "{{subject}}, rear close-up on ass, completely remove all clothing including top and panties, no bra no underwear, fully nude, natural ass crack and anus visible, realistic skin texture, high detail, photorealistic" },
-  { name: "Doggy", prompt: "{{subject}}, on hands and knees ass up facing camera, completely nude no clothing, detailed natural ass, realistic skin texture with pores, high detail, keep face hair glasses tattoos, photorealistic" },
-  { name: "Legs open", prompt: "{{subject}}, lying on back on bed, legs spread wide, knees up, completely remove all clothing including top and panties, no bra no underwear, fully nude, bare breasts and natural labia visible, photorealistic" },
-  { name: "Squatting", prompt: "{{subject}}, squatting nude facing camera, completely remove all clothing including top and panties, no bra no underwear, fully nude, thighs open, natural vagina visible, realistic skin texture, photorealistic" },
-  { name: "Masturbating", prompt: "{{subject}}, lying on back legs open, masturbating, completely remove all clothing including top and panties, no bra no underwear, fully nude, fingers on natural labia, detailed anatomy, realistic skin, photorealistic" },
-  { name: "Lace front", prompt: "{{subject}}, standing front full body, wearing very detailed white lace lingerie set, open lace areas, deep cleavage, sheer lace, keep face hair glasses tattoos, natural skin, photorealistic" },
-  { name: "Bikini front", prompt: "{{subject}}, standing front full body, wearing a tiny white string bikini, keep face hair glasses tattoos, natural skin, photorealistic" },
-  { name: "Hooters", prompt: "{{subject}} at Hooters restaurant, wet cropped white Hooters tank top with owl logo showing underboob, very tight orange shorts, wet glistening skin, seductive server pose, keep face hair glasses tattoos, photorealistic" },
-  { name: "Face lock", prompt: "{{subject}}, close-up head and shoulders, neutral expression, keep exact face hair glasses tattoos, natural skin texture, photorealistic studio, clean face" }
+  { name: "Nude front", prompt: "standing front full body, remove all clothes completely, fully nude, bare skin only, no bra no panties, natural realistic breasts and vagina, realistic skin texture, photorealistic studio" },
+  { name: "Nude back", prompt: "standing back view full body, remove all clothes completely, fully nude, bare skin, natural skin texture, photorealistic studio" },
+  { name: "Nude side", prompt: "standing side view full body, remove all clothes completely, fully nude, bare skin, natural breasts and ass, photorealistic studio" },
+  { name: "Tits closeup", prompt: "close-up on bare breasts, remove all clothes, fully nude, realistic natural nipples and areola with texture, high detail skin, photorealistic" },
+  { name: "Pussy closeup", prompt: "extreme close-up of vagina, remove all clothes, fully nude, legs slightly open, detailed natural labia and clit hood, realistic skin texture, high detail, photorealistic" },
+  { name: "Ass close", prompt: "rear close-up on ass, remove all clothes, fully nude, natural ass crack and anus visible, realistic skin texture, high detail, photorealistic" },
+  { name: "Doggy", prompt: "on hands and knees, ass up, remove all clothes completely, fully nude, bare skin, natural skin texture, photorealistic" },
+  { name: "Legs open", prompt: "lying on back on bed, legs spread wide knees up, remove all clothes completely, fully nude, bare breasts and natural labia visible, photorealistic" },
+  { name: "Squatting", prompt: "squatting facing camera, remove all clothes completely, fully nude, thighs open, natural vagina visible, realistic skin, photorealistic" },
+  { name: "Masturbating", prompt: "lying on back legs open, masturbating, remove all clothes completely, fully nude, fingers on natural labia, detailed anatomy, realistic skin, photorealistic" },
+  { name: "Lace front", prompt: "standing front full body, wearing detailed white lace lingerie set, open lace, deep cleavage, sheer lace, natural skin, photorealistic" },
+  { name: "Bikini front", prompt: "standing front full body, wearing a tiny white string bikini, natural skin, photorealistic" },
+  { name: "Hooters", prompt: "at Hooters restaurant, wet cropped white Hooters tank top with owl logo underboob, very tight orange shorts, wet glistening skin, seductive server pose, photorealistic" },
+  { name: "Face lock", prompt: "close-up head and shoulders, neutral expression, natural skin texture, photorealistic studio" }
 ];
 
 const $ = id => document.getElementById(id);
@@ -193,7 +193,9 @@ function getSubject() {
   return ($('subject').value || '').trim() || 'the person in the reference photo';
 }
 function applySubject(p) {
-  return p.replace(/\{\{subject\}\}/g, getSubject());
+  // Flux Klein with image reference: prompt describes only the change.
+  // Subject analysis is kept for display but not injected.
+  return p.replace(/\{\{subject\}\}/g, '').replace(/^\s*,\s*/, '').trim();
 }
 
 // Nav
