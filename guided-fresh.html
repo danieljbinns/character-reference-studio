@@ -67,13 +67,18 @@
 
   <div class="card" id="panel-choose" style="display:none">
     <label>Look / prompt template</label>
+    <div class="row" style="margin-top:0">
+      <button class="ghost" id="selectAll" style="font-size:0.8rem;padding:6px 10px">Select all</button>
+      <button class="ghost" id="selectNone" style="font-size:0.8rem;padding:6px 10px">Select none</button>
+      <span id="selCount" style="color:var(--muted);font-size:0.8rem;align-self:center"></span>
+    </div>
     <div class="grid" id="opts"></div>
     <label>Extra direction</label>
     <textarea id="extra" placeholder="tighter crop, more natural skin, fix face, wider stance…"></textarea>
     <div class="row">
       <button class="ghost" id="backUpload">Back</button>
       <button id="generate">Generate one</button>
-      <button id="fullSet">Generate full set (22)</button>
+      <button id="fullSet">Generate selected</button>
     </div>
   </div>
 
@@ -170,14 +175,43 @@ $('backUpload').onclick = () => {
   setStep(1);
 };
 
+let selectedSet = new Set(OPTIONS.map((_,i)=>i)); // default all checked
+
+function updateSelCount() {
+  $('selCount').textContent = selectedSet.size + ' selected';
+}
+
 function renderOpts() {
   $('opts').innerHTML = OPTIONS.map((o,i) => 
-    `<div class="opt ${o===selected?'sel':''}" data-i="${i}">${o.name}<small>pre-built prompt</small></div>`
+    `<div class="opt ${selectedSet.has(i)?'sel':''}" data-i="${i}">
+       <label style="display:flex;align-items:center;gap:8px;margin:0;cursor:pointer;color:inherit">
+         <input type="checkbox" ${selectedSet.has(i)?'checked':''} style="width:auto">
+         <span>${o.name}<small>pre-built prompt</small></span>
+       </label>
+     </div>`
   ).join('');
   $('opts').querySelectorAll('.opt').forEach(el => {
-    el.onclick = () => { selected = OPTIONS[+el.dataset.i]; renderOpts(); };
+    const i = +el.dataset.i;
+    const cb = el.querySelector('input');
+    cb.onchange = (e) => {
+      if (cb.checked) selectedSet.add(i); else selectedSet.delete(i);
+      el.classList.toggle('sel', cb.checked);
+      updateSelCount();
+    };
+    // also allow clicking the card to toggle
+    el.onclick = (e) => {
+      if (e.target.tagName !== 'INPUT') {
+        cb.checked = !cb.checked;
+        cb.onchange();
+      }
+    };
   });
+  updateSelCount();
 }
+
+$('selectAll').onclick = () => { selectedSet = new Set(OPTIONS.map((_,i)=>i)); renderOpts(); };
+$('selectNone').onclick = () => { selectedSet = new Set(); renderOpts(); };
+
 
 async function doGenerate(extra='') {
   if (!key || !refUrl) { $('status').textContent = 'Need key + reference'; return; }
@@ -244,10 +278,13 @@ async function doFullSet() {
   $('gallery').innerHTML = '';
   $('galleryStatus').textContent = 'Starting full set…';
   setStep(3);
+  const toRun = [...selectedSet].sort((a,b)=>a-b);
+  if (!toRun.length) { alert('Select at least one look'); $('panel-gallery').style.display='none'; $('panel-choose').style.display='block'; return; }
   const results = [];
-  for (let i = 0; i < OPTIONS.length; i++) {
+  for (let n = 0; n < toRun.length; n++) {
+    const i = toRun[n];
     const opt = OPTIONS[i];
-    $('galleryStatus').textContent = `Generating ${i+1}/${OPTIONS.length}: ${opt.name}`;
+    $('galleryStatus').textContent = `Generating ${n+1}/${toRun.length}: ${opt.name}`;
     let prompt = opt.prompt;
     if (extra) prompt += ', ' + extra;
     const body = {
@@ -285,7 +322,7 @@ async function doFullSet() {
     }
     await new Promise(r => setTimeout(r, 400));
   }
-  $('galleryStatus').textContent = `Done — ${results.filter(r=>r.url).length}/${OPTIONS.length} succeeded`;
+  $('galleryStatus').textContent = `Done — ${results.filter(r=>r.url).length}/${toRun.length} succeeded`;
   window._fullSetResults = results;
 }
 
