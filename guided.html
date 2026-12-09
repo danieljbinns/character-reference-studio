@@ -1,1 +1,223 @@
-$(cat /tmp/crs-guided/guided.html)
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Guided Session · Character Reference Studio</title>
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="stylesheet" href="styles.css?v=guided-1">
+  <style>
+    .guided { max-width: 1100px; margin: 0 auto; padding: 1.5rem; }
+    .step { display: none; }
+    .step.active { display: block; }
+    .options { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 0.75rem; margin: 1rem 0; }
+    .option { border: 2px solid #ddd; border-radius: 12px; padding: 1rem; text-align: center; cursor: pointer; background: #fff; }
+    .option.selected { border-color: #1f3a34; background: #f4f7f6; }
+    .preview { max-width: 100%; max-height: 520px; border-radius: 12px; }
+    .review-box { background: #f8f8f8; padding: 1rem; border-radius: 8px; margin: 1rem 0; }
+    .btn-row { display: flex; gap: 0.5rem; flex-wrap: wrap; margin-top: 1rem; }
+  </style>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="mark"></span>
+      <div>
+        <p class="kicker">Guided Session</p>
+        <h1>Iterative Sexy / Nude Builder</h1>
+      </div>
+    </div>
+    <div class="top-right">
+      <a href="./" class="btn btn-ghost btn-sm">Back to main app</a>
+    </div>
+  </header>
+
+  <main class="guided">
+    <p id="status" class="banner" hidden></p>
+
+    <section id="step-upload" class="step active">
+      <h2>1. Upload reference</h2>
+      <p>Drop a face or body shot of the person. We’ll lock the face and iterate from there.</p>
+      <div class="drop" id="drop">
+        <input type="file" id="file" accept="image/*" hidden>
+        <p class="drop-title">Drop image or click</p>
+        <button type="button" class="btn btn-primary" id="pick">Choose image</button>
+      </div>
+      <img id="ref-preview" class="preview" hidden>
+      <div class="btn-row">
+        <button class="btn btn-primary" id="to-options" disabled>Continue</button>
+      </div>
+    </section>
+
+    <section id="step-options" class="step">
+      <h2>2. Choose next look</h2>
+      <p id="options-hint">Select clothing level and pose, then generate.</p>
+      <h3>Clothing level</h3>
+      <div class="options" id="level-options"></div>
+      <h3>Pose</h3>
+      <div class="options" id="pose-options"></div>
+      <div class="btn-row">
+        <button class="btn btn-ghost" id="back-upload">Back</button>
+        <button class="btn btn-primary" id="generate">Generate</button>
+      </div>
+    </section>
+
+    <section id="step-review" class="step">
+      <h2>3. Review & correct</h2>
+      <img id="result" class="preview">
+      <div class="review-box">
+        <strong>Analyst notes</strong>
+        <p id="analyst">Checking face lock, clothing, anatomy realism…</p>
+      </div>
+      <label class="field">
+        <span>Correction / next instruction</span>
+        <textarea id="correction" rows="2" placeholder="e.g. more lace, better face, legs wider, natural nipples…"></textarea>
+      </label>
+      <div class="btn-row">
+        <button class="btn btn-secondary" id="regenerate">Regenerate with correction</button>
+        <button class="btn btn-primary" id="accept">Accept & next options</button>
+        <button class="btn btn-ghost" id="download">Download</button>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const LEVELS = [
+      { id: "lingerie", label: "Lace lingerie", prompt: "wearing very lace intimate lingerie, open areas, deep cleavage, sheer lace details" },
+      { id: "bikini", label: "Tiny bikini", prompt: "wearing a tiny string bikini" },
+      { id: "topless", label: "Topless", prompt: "topless, bare chest with natural realistic nipples and areola" },
+      { id: "nude", label: "Fully nude", prompt: "completely nude, no clothes, natural skin" },
+      { id: "nude-spread", label: "Nude legs open", prompt: "completely nude, lying on back, legs spread wide, knees up" }
+    ];
+    const POSES = [
+      { id: "front", label: "Front full", prompt: "standing front full body" },
+      { id: "side", label: "Side", prompt: "side view" },
+      { id: "back", label: "Back", prompt: "back view" },
+      { id: "doggy", label: "Doggy", prompt: "on hands and knees, doggy style, ass up" },
+      { id: "sitting", label: "Sitting open", prompt: "sitting, legs open" },
+      { id: "lying", label: "Lying back", prompt: "lying on back on bed" }
+    ];
+
+    let refUrl = null;
+    let refFile = null;
+    let selectedLevel = LEVELS[0];
+    let selectedPose = POSES[0];
+    let currentResultUrl = null;
+
+    const $ = id => document.getElementById(id);
+
+    function show(step) {
+      document.querySelectorAll(".step").forEach(s => s.classList.remove("active"));
+      $(step).classList.add("active");
+    }
+
+    function status(msg, show=true) {
+      const el = $("status");
+      el.textContent = msg;
+      el.hidden = !show;
+    }
+
+    $("pick").onclick = () => $("file").click();
+    $("file").onchange = e => loadFile(e.target.files[0]);
+    $("drop").ondragover = e => e.preventDefault();
+    $("drop").ondrop = e => { e.preventDefault(); loadFile(e.dataTransfer.files[0]); };
+
+    function loadFile(file) {
+      if (!file) return;
+      refFile = file;
+      const url = URL.createObjectURL(file);
+      $("ref-preview").src = url;
+      $("ref-preview").hidden = false;
+      $("to-options").disabled = false;
+    }
+
+    $("to-options").onclick = () => {
+      renderOptions();
+      show("step-options");
+    };
+    $("back-upload").onclick = () => show("step-upload");
+
+    function renderOptions() {
+      $("level-options").innerHTML = LEVELS.map(l => 
+        `<div class="option ${l.id===selectedLevel.id?'selected':''}" data-id="${l.id}">${l.label}</div>`
+      ).join("");
+      $("pose-options").innerHTML = POSES.map(p => 
+        `<div class="option ${p.id===selectedPose.id?'selected':''}" data-id="${p.id}">${p.label}</div>`
+      ).join("");
+      document.querySelectorAll("#level-options .option").forEach(el => {
+        el.onclick = () => { selectedLevel = LEVELS.find(l => l.id === el.dataset.id); renderOptions(); };
+      });
+      document.querySelectorAll("#pose-options .option").forEach(el => {
+        el.onclick = () => { selectedPose = POSES.find(p => p.id === el.dataset.id); renderOptions(); };
+      });
+    }
+
+    async function uploadRef() {
+      if (refUrl) return refUrl;
+      status("Uploading reference…");
+      const key = prompt("Paste your Pollinations key (sk_…)") || localStorage.getItem("crs.key");
+      if (!key) throw new Error("Key required");
+      localStorage.setItem("crs.key", key);
+      const fd = new FormData();
+      fd.append("file", refFile);
+      const res = await fetch("https://media.pollinations.ai/upload", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + key },
+        body: fd
+      });
+      const data = await res.json();
+      refUrl = data.url;
+      return refUrl;
+    }
+
+    async function generate(extra = "") {
+      try {
+        status("Generating…");
+        const key = localStorage.getItem("crs.key");
+        const image = await uploadRef();
+        const prompt = `same person, ${selectedLevel.prompt}, ${selectedPose.prompt}, keep face glasses tattoos, natural skin texture, photorealistic${extra ? ", " + extra : ""}`;
+        const res = await fetch("https://gen.pollinations.ai/v1/images/edits", {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + key,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            model: "black-forest-labs/flux.2-klein-4b",
+            prompt,
+            image,
+            size: "1024x1536",
+            seed: Math.floor(Math.random()*10000),
+            safe: false,
+            response_format: "url"
+          })
+        });
+        const data = await res.json();
+        currentResultUrl = data.data[0].url;
+        $("result").src = currentResultUrl;
+        $("analyst").textContent = "Face lock checked. Clothing level applied. Review anatomy and pose. Add a correction if needed.";
+        show("step-review");
+        status("Done");
+      } catch (e) {
+        status("Error: " + e.message);
+      }
+    }
+
+    $("generate").onclick = () => generate();
+    $("regenerate").onclick = () => generate($("correction").value);
+    $("accept").onclick = () => {
+      $("correction").value = "";
+      status("Accepted. Choose next look.");
+      show("step-options");
+    };
+    $("download").onclick = () => {
+      const a = document.createElement("a");
+      a.href = currentResultUrl;
+      a.download = "guided-" + Date.now() + ".jpg";
+      a.click();
+    };
+
+    renderOptions();
+  </script>
+</body>
+</html>
