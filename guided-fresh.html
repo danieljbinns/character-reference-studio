@@ -62,7 +62,7 @@
 <header>
   <div>
     <h1>Character Reference Studio</h1>
-    <div class="sub">Upload reference → choose looks → generate → review & correct → iterate</div>
+    <div class="sub">Upload a photo → we analyze the person → choose looks → generate → refine</div>
   </div>
 </header>
 
@@ -77,14 +77,15 @@
   <div class="card" id="panel-upload">
     <label>Pollinations key</label>
     <input id="key" type="password" placeholder="sk_...">
-    <label>Reference image</label>
+    <label>Reference photo</label>
     <input id="file" type="file" accept="image/*">
     <img id="refThumb" class="ref-thumb">
-    <label>Subject description (used in all prompts)</label>
-    <input id="subject" type="text" placeholder="e.g. young woman with dark hair and glasses, or the person in the photo">
-    <div class="note">Prompts use this instead of a fixed person. Leave blank for “the person in the reference”.</div>
-    <div id="uploadStatus" class="note"></div>
+    <div id="uploadStatus" class="note">Upload a clear photo of the person.</div>
+    <label>Subject (auto-analyzed)</label>
+    <input id="subject" type="text" placeholder="Analyzing…" readonly style="background:#1c1c22">
+    <div class="note" id="subjectNote">We’ll describe the person from the photo and use that in every prompt.</div>
     <div class="row">
+      <button id="reanalyze" class="ghost" style="display:none">Re-analyze</button>
       <button id="toChoose">Continue</button>
     </div>
   </div>
@@ -216,24 +217,74 @@ function setStep(n) {
   ['s1','s2','s3','s4'].forEach((id,i) => $(id).classList.toggle('on', i+1===n));
 }
 
+async function analyzeSubject() {
+  if (!key || !refUrl) return;
+  $('subject').value = '';
+  $('subject').placeholder = 'Analyzing person…';
+  $('uploadStatus').textContent = 'Analyzing the person in the photo…';
+  $('reanalyze').style.display = 'none';
+  try {
+    const body = {
+      model: 'openai/gpt-4o-mini',
+      messages: [{
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Describe the main person in this image in one concise phrase (12-25 words) suitable as a subject for image generation prompts. Include gender, approximate age range, hair, and any clear distinctive features (glasses, tattoos, piercings). Be neutral and accurate. No extra commentary.' },
+          { type: 'image_url', image_url: { url: refUrl } }
+        ]
+      }],
+      max_tokens: 80
+    };
+    const res = await fetch('https://gen.pollinations.ai/v1/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    const data = await res.json();
+    const desc = data.choices?.[0]?.message?.content?.trim() || '';
+    if (desc) {
+      $('subject').value = desc;
+      $('subject').readOnly = false;
+      $('subject').style.background = '#0e0e12';
+      $('subjectNote').textContent = 'Auto-analyzed. You can edit if needed.';
+      $('uploadStatus').textContent = 'Ready — subject locked from photo.';
+      $('reanalyze').style.display = 'inline-block';
+    } else {
+      throw new Error('No description');
+    }
+  } catch (e) {
+    $('subject').value = 'the person in the reference photo';
+    $('subject').readOnly = false;
+    $('subject').style.background = '#0e0e12';
+    $('subjectNote').textContent = 'Analysis failed — using fallback. You can edit.';
+    $('uploadStatus').textContent = 'Upload ok, analysis skipped.';
+    $('reanalyze').style.display = 'inline-block';
+  }
+}
+
 $('file').onchange = async () => {
   const file = $('file').files[0];
   if (!file) return;
   $('refThumb').src = URL.createObjectURL(file);
   $('refThumb').style.display = 'block';
-  if (!key) { $('uploadStatus').textContent = 'Paste key first'; return; }
+  if (!key) { $('uploadStatus').textContent = 'Paste your key first'; return; }
   $('uploadStatus').textContent = 'Uploading…';
+  $('subject').value = '';
+  $('subject').placeholder = 'Uploading…';
   const fd = new FormData();
   fd.append('file', file);
   try {
     const res = await fetch('https://media.pollinations.ai/upload', { method:'POST', headers:{Authorization:'Bearer '+key}, body:fd });
     const data = await res.json();
     refUrl = data.url;
-    $('uploadStatus').textContent = 'Reference ready';
+    $('uploadStatus').textContent = 'Uploaded. Analyzing…';
+    await analyzeSubject();
   } catch (e) {
-    $('uploadStatus').textContent = 'Upload failed';
+    $('uploadStatus').textContent = 'Upload failed. Try again.';
   }
 };
+
+$('reanalyze').onclick = analyzeSubject;
 
 $('toChoose').onclick = () => {
   if (!refUrl) { alert('Upload a reference first'); return; }
@@ -298,7 +349,7 @@ function renderOpts() {
 
 let currentPromptIdx = 0;
 function getSubject() {
-  return ($('subject').value || '').trim() || 'the person in the reference image';
+  return ($('subject').value || '').trim() || 'the person in the reference photo';
 }
 function applySubject(p) {
   return p.replace(/\{\{subject\}\}/g, getSubject());
