@@ -3884,6 +3884,17 @@
     state.customOutfit = els["custom-outfit"].value || "";
     scheduleSave();
   });
+  // Template chips fill the custom outfit field
+  document.addEventListener("click", function (e) {
+    var chip = e.target.closest("[data-template]");
+    if (!chip) return;
+    var text = chip.getAttribute("data-template") || "";
+    if (els["custom-outfit"]) {
+      els["custom-outfit"].value = text;
+      state.customOutfit = text;
+      scheduleSave();
+    }
+  });
   if (els["gen-model"]) els["gen-model"].addEventListener("change", function () {
     state.genModel = els["gen-model"].value;
     updateModelInfo();
