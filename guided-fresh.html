@@ -30,6 +30,13 @@
   #preview { max-width: 100%; border-radius: 12px; margin-top: 12px; display: none; }
   #status { color: var(--muted); font-size: 0.85rem; margin-top: 8px; min-height: 1.2em; }
   .ref-thumb { max-width: 160px; border-radius: 8px; margin-top: 8px; display: none; }
+
+  #gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin-top: 16px; }
+  .g-item { background: #1e1e22; border: 1px solid var(--border); border-radius: 10px; padding: 8px; text-align: center; }
+  .g-item img { width: 100%; border-radius: 8px; }
+  .g-item .g-name { font-size: 0.8rem; margin-top: 6px; color: var(--muted); }
+  .g-item button { margin-top: 6px; font-size: 0.8rem; padding: 6px 10px; }
+
 </style>
 </head>
 <body>
@@ -65,7 +72,8 @@
     <textarea id="extra" placeholder="tighter crop, more natural skin, fix face, wider stance…"></textarea>
     <div class="row">
       <button class="ghost" id="backUpload">Back</button>
-      <button id="generate">Generate</button>
+      <button id="generate">Generate one</button>
+      <button id="fullSet">Generate full set (22)</button>
     </div>
   </div>
 
@@ -81,6 +89,17 @@
       <button class="ghost" id="newLook">New look</button>
     </div>
   </div>
+
+  <div class="card" id="panel-gallery" style="display:none">
+    <label>Full set results</label>
+    <div id="gallery"></div>
+    <div id="galleryStatus"></div>
+    <div class="row">
+      <button class="ghost" id="backFromGallery">Back to choose</button>
+      <button id="downloadAll">Download all</button>
+    </div>
+  </div>
+
 </div>
 
 <script>
@@ -214,6 +233,79 @@ $('newLook').onclick = () => {
   $('panel-result').style.display = 'none';
   $('panel-choose').style.display = 'block';
   setStep(2);
+};
+
+
+async function doFullSet() {
+  if (!key || !refUrl) { alert('Need key + reference'); return; }
+  const extra = $('extra').value.trim();
+  $('panel-choose').style.display = 'none';
+  $('panel-gallery').style.display = 'block';
+  $('gallery').innerHTML = '';
+  $('galleryStatus').textContent = 'Starting full set…';
+  setStep(3);
+  const results = [];
+  for (let i = 0; i < OPTIONS.length; i++) {
+    const opt = OPTIONS[i];
+    $('galleryStatus').textContent = `Generating ${i+1}/${OPTIONS.length}: ${opt.name}`;
+    let prompt = opt.prompt;
+    if (extra) prompt += ', ' + extra;
+    const body = {
+      model: 'black-forest-labs/flux.2-klein-4b',
+      prompt,
+      image: refUrl,
+      size: '1024x1024',
+      seed: Math.floor(Math.random()*100000),
+      safe: false,
+      response_format: 'url'
+    };
+    try {
+      const res = await fetch('https://gen.pollinations.ai/v1/images/edits', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer '+key, 'Content-Type':'application/json' },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json();
+      if (data.data && data.data[0]) {
+        const url = data.data[0].url;
+        results.push({ name: opt.name, url });
+        const div = document.createElement('div');
+        div.className = 'g-item';
+        div.innerHTML = `<img src="${url}"><div class="g-name">${opt.name}</div><button class="ghost" data-url="${url}" data-name="${opt.name}">Download</button>`;
+        $('gallery').appendChild(div);
+        div.querySelector('button').onclick = () => {
+          const a = document.createElement('a');
+          a.href = url; a.download = opt.name.replace(/\s+/g,'-') + '.jpg'; a.click();
+        };
+      } else {
+        results.push({ name: opt.name, error: true });
+      }
+    } catch (e) {
+      results.push({ name: opt.name, error: true });
+    }
+    await new Promise(r => setTimeout(r, 400));
+  }
+  $('galleryStatus').textContent = `Done — ${results.filter(r=>r.url).length}/${OPTIONS.length} succeeded`;
+  window._fullSetResults = results;
+}
+
+$('fullSet').onclick = doFullSet;
+$('backFromGallery').onclick = () => {
+  $('panel-gallery').style.display = 'none';
+  $('panel-choose').style.display = 'block';
+  setStep(2);
+};
+$('downloadAll').onclick = () => {
+  const results = window._fullSetResults || [];
+  results.forEach((r,i) => {
+    if (!r.url) return;
+    setTimeout(() => {
+      const a = document.createElement('a');
+      a.href = r.url;
+      a.download = String(i+1).padStart(2,'0') + '-' + r.name.replace(/\s+/g,'-') + '.jpg';
+      a.click();
+    }, i * 300);
+  });
 };
 
 renderOpts();
