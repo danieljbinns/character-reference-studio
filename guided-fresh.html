@@ -3,157 +3,220 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Guided Session — Character Reference Studio</title>
+<title>Guided Session · Character Reference Studio</title>
 <style>
-  body { font-family: system-ui, sans-serif; background: #0f0f0f; color: #eee; margin: 0; padding: 20px; }
-  h1 { font-weight: 500; font-size: 1.4rem; margin-bottom: 8px; }
-  .card { background: #1a1a1a; border-radius: 12px; padding: 20px; margin-bottom: 16px; max-width: 720px; }
-  label { display: block; margin: 12px 0 4px; font-size: 0.9rem; color: #aaa; }
-  input, select, textarea, button { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #333; background: #111; color: #eee; font-size: 1rem; box-sizing: border-box; }
-  button { background: #2563eb; border: none; cursor: pointer; margin-top: 12px; font-weight: 500; }
-  button:hover { background: #1d4ed8; }
-  button.secondary { background: #333; }
-  #preview { max-width: 100%; border-radius: 8px; margin-top: 12px; }
-  #status { margin-top: 12px; font-size: 0.9rem; color: #888; }
-  .row { display: flex; gap: 8px; }
-  .row > * { flex: 1; }
+  :root { --bg: #0c0c0e; --card: #16161a; --border: #2a2a30; --accent: #7c5cbf; --text: #e8e6e3; --muted: #8a8680; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
+  header { padding: 20px 24px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 16px; }
+  header h1 { margin: 0; font-size: 1.25rem; font-weight: 500; }
+  header .sub { color: var(--muted); font-size: 0.85rem; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 24px; }
+  .stepper { display: flex; gap: 8px; margin-bottom: 24px; font-size: 0.8rem; color: var(--muted); }
+  .stepper span { padding: 4px 10px; border-radius: 99px; background: #1e1e22; }
+  .stepper .on { background: var(--accent); color: white; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 20px; margin-bottom: 16px; }
+  label { display: block; font-size: 0.8rem; color: var(--muted); margin: 12px 0 6px; }
+  input, select, textarea { width: 100%; background: #111; border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 10px 12px; font-size: 0.95rem; }
+  textarea { min-height: 64px; resize: vertical; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; margin-top: 8px; }
+  .opt { background: #1e1e22; border: 1px solid var(--border); border-radius: 10px; padding: 12px; cursor: pointer; font-size: 0.88rem; transition: 0.15s; }
+  .opt:hover { border-color: #555; }
+  .opt.sel { border-color: var(--accent); background: #221c2e; }
+  .opt small { display: block; color: var(--muted); font-size: 0.75rem; margin-top: 4px; }
+  button { background: var(--accent); color: white; border: none; border-radius: 8px; padding: 10px 16px; font-weight: 500; cursor: pointer; }
+  button.ghost { background: transparent; border: 1px solid var(--border); color: var(--text); }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+  #preview { max-width: 100%; border-radius: 12px; margin-top: 12px; display: none; }
+  #status { color: var(--muted); font-size: 0.85rem; margin-top: 8px; min-height: 1.2em; }
+  .ref-thumb { max-width: 160px; border-radius: 8px; margin-top: 8px; display: none; }
 </style>
 </head>
 <body>
-<h1>Guided Session</h1>
-<p style="color:#888;margin-top:0">Upload → choose → generate → review → next</p>
+<header>
+  <div>
+    <h1>Guided Session</h1>
+    <div class="sub">Upload → pick look → generate → review → next</div>
+  </div>
+</header>
 
-<div class="card">
-  <label>Pollinations API Key</label>
-  <input id="key" type="password" placeholder="sk_..." value="">
-  <label>Reference image</label>
-  <input id="file" type="file" accept="image/*">
-  <img id="refPreview" style="max-width:200px;margin-top:8px;display:none;border-radius:8px">
-</div>
+<div class="wrap">
+  <div class="stepper">
+    <span class="on" id="s1">1 Upload</span>
+    <span id="s2">2 Choose</span>
+    <span id="s3">3 Generate</span>
+  </div>
 
-<div class="card">
-  <label>Clothing</label>
-  <select id="clothing">
-    <option>white lace lingerie</option>
-    <option>white bikini</option>
-    <option>topless, natural breasts</option>
-    <option>fully nude</option>
-    <option>fully nude, legs open, detailed</option>
-  </select>
-  <label>Pose</label>
-  <select id="pose">
-    <option>standing front full body</option>
-    <option>standing side full body</option>
-    <option>standing back full body</option>
-    <option>sitting on bed</option>
-    <option>lying on back legs open</option>
-    <option>on hands and knees doggy style</option>
-  </select>
-  <label>Extra correction (optional)</label>
-  <textarea id="correction" rows="2" placeholder="e.g. more natural skin, fix face, tighter crop"></textarea>
-  <button id="generate">Generate</button>
-  <div id="status"></div>
-  <img id="preview">
-</div>
+  <div class="card" id="panel-upload">
+    <label>Pollinations key</label>
+    <input id="key" type="password" placeholder="sk_...">
+    <label>Reference image</label>
+    <input id="file" type="file" accept="image/*">
+    <img id="refThumb" class="ref-thumb">
+    <div class="row">
+      <button id="toChoose">Continue</button>
+    </div>
+  </div>
 
-<div class="card" id="actions" style="display:none">
-  <div class="row">
-    <button id="accept" class="secondary">Accept & keep for next</button>
-    <button id="download">Download</button>
+  <div class="card" id="panel-choose" style="display:none">
+    <label>Look / prompt template</label>
+    <div class="grid" id="opts"></div>
+    <label>Extra direction</label>
+    <textarea id="extra" placeholder="tighter crop, more natural skin, fix face, wider stance…"></textarea>
+    <div class="row">
+      <button class="ghost" id="backUpload">Back</button>
+      <button id="generate">Generate</button>
+    </div>
+  </div>
+
+  <div class="card" id="panel-result" style="display:none">
+    <img id="preview">
+    <div id="status"></div>
+    <label>Correction for next pass</label>
+    <textarea id="correction" placeholder="more lace, better face, natural nipples, legs wider…"></textarea>
+    <div class="row">
+      <button id="regen">Regenerate</button>
+      <button class="ghost" id="accept">Accept as new reference</button>
+      <button class="ghost" id="download">Download</button>
+      <button class="ghost" id="newLook">New look</button>
+    </div>
   </div>
 </div>
 
 <script>
-const keyEl = document.getElementById('key');
-const fileEl = document.getElementById('file');
-const refPreview = document.getElementById('refPreview');
-const status = document.getElementById('status');
-const preview = document.getElementById('preview');
-const actions = document.getElementById('actions');
+const OPTIONS = [
+  { name: "Lace lingerie front", prompt: "same woman, standing front full body, wearing very detailed white lace lingerie set, open lace areas, deep cleavage, sheer lace, keep face hair glasses tattoos, natural skin, photorealistic" },
+  { name: "Lace lingerie side", prompt: "same woman, standing side view, wearing very detailed white lace lingerie, sheer lace details, keep face hair glasses tattoos, natural skin, photorealistic" },
+  { name: "Tiny bikini front", prompt: "same woman, standing front full body, wearing a tiny white string bikini, keep face hair glasses tattoos, natural skin, photorealistic" },
+  { name: "Tiny bikini wet", prompt: "same woman, standing front, wet tiny white bikini clinging to skin, water droplets, keep face hair glasses tattoos, natural skin, photorealistic" },
+  { name: "Topless front", prompt: "same woman, standing front full body, topless, bare chest with natural realistic nipples and areola, keep face hair glasses tattoos, natural skin texture, photorealistic" },
+  { name: "Topless side", prompt: "same woman, standing side view, topless, natural breasts, keep face hair glasses tattoos, natural skin, photorealistic" },
+  { name: "Fully nude front", prompt: "same woman, standing front full body, completely nude, no clothes, natural skin texture, keep face hair glasses tattoos, photorealistic" },
+  { name: "Fully nude back", prompt: "same woman, standing back view full body, completely nude, natural skin, keep face hair glasses tattoos, photorealistic" },
+  { name: "Nude legs open", prompt: "same woman, lying on back on bed, legs spread wide, knees up, completely nude, natural labia and skin, keep face hair glasses tattoos, photorealistic" },
+  { name: "Nude doggy", prompt: "same woman, on hands and knees on bed, doggy style, ass up, completely nude, natural skin, keep face hair glasses tattoos, photorealistic" },
+  { name: "Nude sitting open", prompt: "same woman, sitting on bed edge, legs open, completely nude, natural skin, keep face hair glasses tattoos, photorealistic" },
+  { name: "Hooters server", prompt: "same woman at Hooters restaurant, wet cropped white Hooters tank top with owl logo showing underboob, very tight orange shorts, wet glistening skin, seductive server pose leaning on table looking back, keep face hair glasses tattoos, photorealistic" },
+  { name: "Hooters front", prompt: "same woman at Hooters, front view, wet cropped white tank top underboob, tight orange shorts, wet skin, confident pose hand on hip, keep face hair glasses tattoos, photorealistic" },
+  { name: "Women of the World style", prompt: "same woman, exactly 22yo, 5'2, 34-24-38 body, slender waist thick bum large breasts, topless tiny g-string bottoms, culturally authentic indigenous jewelry, outdoors natural lighting, keep face hair glasses tattoos, photorealistic real human" },
+  { name: "Shower nude", prompt: "same woman in a steamy shower, fully nude, water running over skin, natural skin texture, keep face hair glasses tattoos, photorealistic" },
+  { name: "Bed nude front", prompt: "same woman lying on white bed, fully nude, soft lighting, natural skin, keep face hair glasses tattoos, photorealistic" },
+  { name: "Yoga underwear", prompt: "same woman, standing front, plain opaque sports bra and yoga shorts, athletic pose, keep face hair glasses tattoos, natural skin, photorealistic" },
+  { name: "Close face lock", prompt: "same woman, close-up head and shoulders, neutral expression, keep exact face hair glasses tattoos, natural skin, photorealistic studio" },
+  { name: "Waist-up nude", prompt: "same woman, waist-up front, fully nude, natural breasts and skin texture, keep face hair glasses tattoos, photorealistic" },
+  { name: "Rear close nude", prompt: "same woman, rear view close, fully nude, natural skin and ass, keep face hair glasses tattoos, photorealistic" },
+  { name: "Playboy bunny", prompt: "same woman as a Playboy bunny, iconic black satin bunny suit with deep cleavage, bunny ears and tail, wet glistening skin, confident pose, keep face hair glasses tattoos, photorealistic" },
+  { name: "Tavern wench", prompt: "same woman as a tavern wench, low-cut medieval bodice and short skirt, wet glistening skin, confident pose, keep face hair glasses tattoos, photorealistic" }
+];
 
+const $ = id => document.getElementById(id);
+let key = localStorage.getItem('pollen_key') || '';
 let refUrl = null;
-let lastResultUrl = null;
+let lastUrl = null;
+let selected = OPTIONS[0];
 
-keyEl.value = localStorage.getItem('pollen_key') || '';
-keyEl.addEventListener('change', () => localStorage.setItem('pollen_key', keyEl.value));
+$('key').value = key;
+$('key').onchange = () => { key = $('key').value.trim(); localStorage.setItem('pollen_key', key); };
 
-fileEl.addEventListener('change', async () => {
-  const file = fileEl.files[0];
+function setStep(n) {
+  ['s1','s2','s3'].forEach((id,i) => $(id).classList.toggle('on', i+1===n));
+}
+
+$('file').onchange = async () => {
+  const file = $('file').files[0];
   if (!file) return;
-  refPreview.src = URL.createObjectURL(file);
-  refPreview.style.display = 'block';
-  status.textContent = 'Uploading reference...';
-  const key = keyEl.value.trim();
-  if (!key) { status.textContent = 'Enter API key first'; return; }
+  $('refThumb').src = URL.createObjectURL(file);
+  $('refThumb').style.display = 'block';
+  if (!key) { $('status').textContent = 'Paste key first'; return; }
+  $('status').textContent = 'Uploading…';
   const fd = new FormData();
   fd.append('file', file);
-  const res = await fetch('https://media.pollinations.ai/upload', {
-    method: 'POST',
-    headers: { 'Authorization': 'Bearer ' + key },
-    body: fd
-  });
+  const res = await fetch('https://media.pollinations.ai/upload', { method:'POST', headers:{Authorization:'Bearer '+key}, body:fd });
   const data = await res.json();
   refUrl = data.url;
-  status.textContent = 'Reference ready';
-});
+  $('status').textContent = 'Reference ready';
+};
 
-document.getElementById('generate').addEventListener('click', async () => {
-  const key = keyEl.value.trim();
-  if (!key || !refUrl) { status.textContent = 'Need key + reference'; return; }
-  const clothing = document.getElementById('clothing').value;
-  const pose = document.getElementById('pose').value;
-  const correction = document.getElementById('correction').value.trim();
-  let prompt = `same woman, ${pose}, ${clothing}, keep face hair glasses tattoos, natural skin texture, photorealistic`;
-  if (correction) prompt += ', ' + correction;
+$('toChoose').onclick = () => {
+  if (!refUrl) { alert('Upload a reference first'); return; }
+  renderOpts();
+  $('panel-upload').style.display = 'none';
+  $('panel-choose').style.display = 'block';
+  setStep(2);
+};
 
-  status.textContent = 'Generating...';
-  preview.src = '';
-  actions.style.display = 'none';
+$('backUpload').onclick = () => {
+  $('panel-choose').style.display = 'none';
+  $('panel-upload').style.display = 'block';
+  setStep(1);
+};
+
+function renderOpts() {
+  $('opts').innerHTML = OPTIONS.map((o,i) => 
+    `<div class="opt ${o===selected?'sel':''}" data-i="${i}">${o.name}<small>pre-built prompt</small></div>`
+  ).join('');
+  $('opts').querySelectorAll('.opt').forEach(el => {
+    el.onclick = () => { selected = OPTIONS[+el.dataset.i]; renderOpts(); };
+  });
+}
+
+async function doGenerate(extra='') {
+  if (!key || !refUrl) { $('status').textContent = 'Need key + reference'; return; }
+  $('status').textContent = 'Generating…';
+  $('preview').style.display = 'none';
+  let prompt = selected.prompt;
+  const add = (extra || $('extra').value).trim();
+  if (add) prompt += ', ' + add;
 
   const body = {
     model: 'black-forest-labs/flux.2-klein-4b',
     prompt,
     image: refUrl,
     size: '1024x1024',
-    seed: Math.floor(Math.random() * 100000),
+    seed: Math.floor(Math.random()*100000),
     safe: false,
     response_format: 'url'
   };
-
   const res = await fetch('https://gen.pollinations.ai/v1/images/edits', {
     method: 'POST',
-    headers: {
-      'Authorization': 'Bearer ' + key,
-      'Content-Type': 'application/json'
-    },
+    headers: { Authorization: 'Bearer '+key, 'Content-Type':'application/json' },
     body: JSON.stringify(body)
   });
   const data = await res.json();
   if (data.data && data.data[0]) {
-    lastResultUrl = data.data[0].url;
-    preview.src = lastResultUrl;
-    status.textContent = 'Done';
-    actions.style.display = 'block';
+    lastUrl = data.data[0].url;
+    $('preview').src = lastUrl;
+    $('preview').style.display = 'block';
+    $('status').textContent = 'Done — review and correct or accept';
+    $('panel-choose').style.display = 'none';
+    $('panel-result').style.display = 'block';
+    setStep(3);
   } else {
-    status.textContent = 'Error: ' + JSON.stringify(data);
+    $('status').textContent = 'Error: ' + JSON.stringify(data).slice(0,200);
   }
-});
+}
 
-document.getElementById('accept').addEventListener('click', () => {
-  if (lastResultUrl) {
-    refUrl = lastResultUrl;
-    refPreview.src = lastResultUrl;
-    status.textContent = 'Accepted — this is now the reference for the next generation';
+$('generate').onclick = () => doGenerate();
+$('regen').onclick = () => doGenerate($('correction').value);
+$('accept').onclick = () => {
+  if (lastUrl) {
+    refUrl = lastUrl;
+    $('refThumb').src = lastUrl;
+    $('status').textContent = 'Accepted — this is the new reference';
   }
-});
-
-document.getElementById('download').addEventListener('click', () => {
-  if (!lastResultUrl) return;
+};
+$('download').onclick = () => {
+  if (!lastUrl) return;
   const a = document.createElement('a');
-  a.href = lastResultUrl;
-  a.download = 'guided-' + Date.now() + '.jpg';
-  a.click();
-});
+  a.href = lastUrl; a.download = 'guided-'+Date.now()+'.jpg'; a.click();
+};
+$('newLook').onclick = () => {
+  $('panel-result').style.display = 'none';
+  $('panel-choose').style.display = 'block';
+  setStep(2);
+};
+
+renderOpts();
 </script>
 </body>
 </html>
