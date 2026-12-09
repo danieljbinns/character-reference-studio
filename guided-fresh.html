@@ -96,7 +96,10 @@
       <span id="selCount" style="color:var(--muted);font-size:0.78rem"></span>
     </div>
     <div class="grid" id="opts"></div>
-    <label>Extra direction (appended to every prompt)</label>
+    <label>Prompt for selected look (editable)</label>
+    <textarea id="promptEdit" placeholder="Select a look to edit its prompt…" style="min-height:80px;font-size:0.85rem"></textarea>
+    <div class="note" id="promptHint">Click a look to load its prompt. Edits are used on generate.</div>
+    <label>Extra direction (appended)</label>
     <textarea id="extra" placeholder="tighter crop, more natural skin texture, fix face, wider stance…"></textarea>
     <div class="row">
       <button class="ghost" id="backUpload">Back</button>
@@ -277,9 +280,23 @@ function renderOpts() {
         cb.checked = !cb.checked;
         cb.onchange();
       }
+      loadPrompt(i);
+    };
+    el.querySelector('label').onclick = (e) => {
+      if (e.target.tagName !== 'INPUT') loadPrompt(i);
     };
   });
   updateSelCount();
+  // load first selected or first visible
+  const first = filtered.find(x => selectedSet.has(x.i)) || filtered[0];
+  if (first) loadPrompt(first.i);
+}
+
+let currentPromptIdx = 0;
+function loadPrompt(i) {
+  currentPromptIdx = i;
+  $('promptEdit').value = OPTIONS[i].prompt;
+  $('promptHint').textContent = 'Editing: ' + OPTIONS[i].name + ' (' + OPTIONS[i].cat + ')';
 }
 
 $('selectAll').onclick = () => {
@@ -293,10 +310,12 @@ $('selectNone').onclick = () => {
 
 async function doGenerate(extra='', opt=null) {
   if (!key || !refUrl) { $('status').textContent = 'Need key + reference'; return; }
-  const useOpt = opt || OPTIONS.find((_,i) => selectedSet.has(i)) || OPTIONS[0];
+  const useOpt = opt || OPTIONS[currentPromptIdx] || OPTIONS.find((_,i) => selectedSet.has(i)) || OPTIONS[0];
   $('status').textContent = 'Generating…';
   $('preview').style.display = 'none';
-  let prompt = useOpt.prompt;
+  let prompt = (currentPromptIdx === OPTIONS.indexOf(useOpt) && $('promptEdit').value.trim()) 
+    ? $('promptEdit').value.trim() 
+    : useOpt.prompt;
   const add = (extra || $('extra').value).trim();
   if (add) prompt += ', ' + add;
 
@@ -383,7 +402,9 @@ async function doFullSet() {
     const i = toRun[n];
     const opt = OPTIONS[i];
     $('galleryStatus').textContent = `Generating ${n+1}/${toRun.length}: ${opt.name}`;
-    let prompt = opt.prompt;
+    let prompt = (i === currentPromptIdx && $('promptEdit').value.trim()) 
+      ? $('promptEdit').value.trim() 
+      : opt.prompt;
     if (extra) prompt += ', ' + extra;
     const body = {
       model: 'black-forest-labs/flux.2-klein-4b',
